@@ -159,7 +159,7 @@ Project は、Hermes のホームの `mashu-channels.json` で、スレッドか
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Task|Agent|Bash",
+        "matcher": "Task|Agent|SendMessage|Bash",
         "hooks": [
           {
             "type": "command",
@@ -172,7 +172,7 @@ Project は、Hermes のホームの `mashu-channels.json` で、スレッドか
 }
 ~~~
 
-Task と Agent の呼び出しは、組み込みの `delegate` action として扱う。それ以外の tool や、Bash のコマンドから action を判定する規則は、インストールごとに違うのでリポジトリ外に配置する。既定のファイルは `.mashu-guard-actions` で、別の場所を使うときは `MASHU_GUARD_ACTIONS` で指定する。一行に一つの規則を `action 名`、`subject`、`式` の順に書く。subject が `tool` なら tool の名前全体と照合し、`command` なら正規表現として Bash のコマンドと照合する。壊れた行は、その行だけ無視される。
+Task、Agent、SendMessage の呼び出しは、組み込みの `delegate` action として扱う。それ以外の tool や、Bash のコマンドから action を判定する規則は、インストールごとに違うのでリポジトリ外に配置する。既定のファイルは `.mashu-guard-actions` で、別の場所を使うときは `MASHU_GUARD_ACTIONS` で指定する。一行に一つの規則を `action 名`、`subject`、`式` の順に書く。subject が `tool` なら tool の名前全体と照合し、`command` なら正規表現として Bash のコマンドと照合する。壊れた行は、その行だけ無視される。
 
 ~~~text
 delegate tool mcp__some-server__start_task

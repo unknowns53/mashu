@@ -20,6 +20,7 @@ from sessionstart_guard import mashu_command
 ACTIONS = {
     "Task": "delegate",
     "Agent": "delegate",
+    "SendMessage": "delegate",
 }
 
 #: External tools and wrappers are configured per installation.
