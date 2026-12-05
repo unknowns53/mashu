@@ -206,7 +206,7 @@ topic は本文を pull で届ける。検索による pull が起動されな�
 
 そこで配送は二段にする。
 
-1. **フックのあるクライアントでは、harness が配る**。SessionStart フック（`startup` / `resume` / `compact`）が `mashu bootstrap` の出力をそのまま文脈へ入れる。モデルが指示を読んで従うかどうかに依存しない。`compact` を含むのは、圧縮が同じ失敗の第二の扉だからである（session_id は変わらず、契約上 bootstrap は一度しか呼ばれず、push が書いた文脈のほうが落ちる）
+1. **フックのあるクライアントでは、harness が配る**。SessionStart フック（`startup` / `resume` / `compact`）が `mashu bootstrap` の出力をそのまま文脈へ入れる。モデルが指示を読んで従うかどうかに依存しない。`compact` を含むのは、圧縮が同じ失敗の第二の扉だからである（session_id は変わらず、契約上 bootstrap は一度しか呼ばれず、push が書いた文脈のほうが落ちる）。圧縮で落ちるのは push だけではなく、作業の途中で読んだ topic の規則も落ちる。そこで `compact` のときは、圧縮の前にそのセッションが `memory_list` で読んだ topic と guard が示した topic の名前を transcript から集め、`mashu bootstrap --topic` に渡して、その規則を開始時の内容の後に添える。添えるのはそのセッションが使った topic だけなので、使わないセッションの文脈は増えない。名前は tool の呼び出しと hook の添付からだけ拾い、会話や要約が同じ文言を引いていても数えない。`--topic` つきの bootstrap が失敗したときは、topic を外して開始時の内容だけを配る
 2. **フックの無いクライアント（Codex CLI）向けに、指示ファイルへ 2 行の shim を置く**。「Mashu MCP が接続されていればセッション開始時に一度 `session_bootstrap` を呼ぶ。SessionStart フックが既に配信していれば不要」。指示ファイルを痩せさせる方針との衝突は、2 行という量で受け止める
 
 フックが失敗したときは何も出力せず終了する。したがって「出たら呼ばない、出なければ呼ぶ」が自然に成立し、二重配信も無配信も起きない。同じ理由で、bootstrap はコードより古い store でも失敗してはならない。未適用の migration が足す表や列は読まずに残りを配り、未適用であることを返す。表と列が Project の名前に変わる 0025 より前の store では、何も配らずに未適用の migration だけを返す。`memory_project` がまだ無い store では、所属 Project だけで配る。topic の表がまだ無い store では、topic の見出しを空にして返す。topic の action 列がまだ無い store では、見出しはそのまま返し、guard は何も返さない。指示ファイル側に書くのはこの 2 行だけで、pain / nominate の規律は引き続き server の instructions が運ぶ。
@@ -219,6 +219,7 @@ topic は本文を pull で届ける。検索による pull が起動されな�
 - active な Task の card（`docs/project-state.md` 8 節。各行に最終確認日時が本文として付く。dormant / closed は載らない）
 - 有効な Temporary Context
 - pending の候補件数（1 件でもあれば一行で知らせる）
+- compaction の後だけ、圧縮の前にそのセッションが読んだか guard に示された topic の規則（全文。名前、action、source を添える）。見えない Project の topic、archive された topic、active な規則の無い topic は飛ばす
 
 これで全部である。
 
@@ -226,10 +227,10 @@ topic は本文を pull で届ける。検索による pull が起動されな�
 
 guard は action を持つ topic である。独立した delivery にはしない。一つの種類の作業に規則を絞るという点で topic と同じことをするので、別の仕組みにすると、見出しも一覧も持たないぶん読みにくい第二の方法になるからである。
 
-- topic は action を一つ持てる（例 `delegate`）。PreToolUse フックが tool call を action に対応づけ（Agent / Task は組み込みで `delegate`、それ以外はインストールごとの設定）、`mashu guard <action>` でその action に結びついた topic の active な規則を読み、呼び出しの `additionalContext` として足す。呼び出しは止めない。委譲のたびに止まる手間が、規則で防げる損より大きいからである。文面は topic の名前を示し、topic に source（5 節）があれば規則の後に `Source: ...` の一行を添える。フックは `mashu guard --json` の各行の本文を一行ずつ並べるので、source は memory を持たない最後の行として返す
+- topic は action を一つ持てる（例 `delegate`）。PreToolUse フックが tool call を action に対応づけ（Agent / Task / SendMessage は組み込みで `delegate`、それ以外はインストールごとの設定）、`mashu guard <action>` でその action に結びついた topic の active な規則を読み、呼び出しの `additionalContext` として足す。呼び出しは止めない。委譲のたびに止まる手間が、規則で防げる損より大きいからである。文面は topic の名前を示し、topic に source（5 節）があれば規則の後に `Source: ...` の一行を添える。フックは `mashu guard --json` の各行の本文を一行ずつ並べるので、source は memory を持たない最後の行として返す
 - 一つの action に結びつく open な topic は一つだけで、DB の部分 unique index が保証する。デスクトップアプリでは topic の作成・編集のどちらでも設定できる
 - action を持つ topic も、見出しは他の topic と同じく bootstrap に載る。作業に入るときに読まれる経路はそのまま残り、guard はその上に重なる
-- 発火は 1 セッションにつき行為ごとに一度（compaction のたびに改めて一度）。発火は topic の ID とともに event_log に残る
+- 発火は 1 セッションにつき行為ごとに一度（compaction のたびに改めて一度）。ただし、直前の compaction の再配信（5.1 節）がその action の topic の規則を既に運んでいれば、その世代では発火しない。同じ規則を二度見せないためである。発火は topic の ID とともに event_log に残る
 - `guard_followed` の event は、呼び出しを止めていた hook が書いた既存の行だけがある。拒否の次の最初の呼び出しが同じ tool_input だったか、変えたかの記録で、`mashu status` の変わった割合はそこから出る
 - Mashu の DB に届かないときは通す。接続できないことは、いま下そうとしている判断についての証拠ではない
 

@@ -108,7 +108,7 @@ def guarded(monkeypatch, tmp_path):
     monkeypatch.setattr(pretooluse_guard, "MARKERS", tmp_path / "markers")
     seen = []
 
-    def call(tool_input, *, cli=None):
+    def call(tool_input, *, cli=None, transcript=None):
         def run(argv, **kw):
             seen.append(mashu_args(argv))
             if cli is not None:
@@ -119,6 +119,8 @@ def guarded(monkeypatch, tmp_path):
 
         monkeypatch.setattr(pretooluse_guard.subprocess, "run", run)
         event = {"tool_name": "Agent", "session_id": "s1", "tool_input": tool_input}
+        if transcript is not None:
+            event["transcript_path"] = str(transcript)
         monkeypatch.setattr(pretooluse_guard.sys, "stdin", io.StringIO(json.dumps(event)))
         out = io.StringIO()
         monkeypatch.setattr(pretooluse_guard.sys, "stdout", out)
@@ -215,3 +217,102 @@ def test_a_failed_bootstrap_leaves_the_session_without_output(delivered, stdout,
     out, _ = delivered({"source": "compact"}, stdout=stdout, returncode=returncode)
 
     assert out == ""
+
+
+def transcript(path, *entries):
+    path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries))
+    return path
+
+
+def read(topic):
+    use = {"type": "tool_use", "name": "mcp__mashu__memory_list", "input": {"topic": topic}}
+    return {"type": "assistant", "message": {"content": [use]}}
+
+
+def shown(topic):
+    text = f"Mashu topic '{topic}' applies to this delegate. The call goes ahead"
+    context = {"type": "hook_additional_context", "content": [text]}
+    return {"type": "attachment", "attachment": context}
+
+
+COMPACTION = {"type": "user", "isCompactSummary": True, "message": {"content": "summary"}}
+
+
+def reopened(*lines):
+    content = "\n".join([sessionstart_guard.REDELIVERY, pretooluse_guard.REREAD_HEADING, *lines])
+    hook = {"type": "hook_success", "hookName": "SessionStart:compact", "content": content}
+    return {"type": "attachment", "attachment": hook}
+
+
+def test_the_topics_a_session_read_or_was_shown_are_named_once_in_the_order_met(tmp_path):
+    quoted = {"type": "user", "message": {"content": "Mashu topic 'quoted' applies to this"}}
+    path = transcript(
+        tmp_path / "t.jsonl", read("measure"), quoted, shown("delegate"), read("measure"), read("")
+    )
+    assert sessionstart_guard.topics_used(str(path)) == ["measure", "delegate"]
+    assert sessionstart_guard.topics_used(str(tmp_path / "missing.jsonl")) == []
+
+
+def test_a_compaction_asks_bootstrap_for_the_topics_used_and_falls_back_without_them(
+    delivered, tmp_path, monkeypatch
+):
+    path = transcript(tmp_path / "t.jsonl", read("delegate"), COMPACTION)
+    out, seen = delivered({"source": "compact", "transcript_path": str(path)})
+    assert seen == [(["bootstrap", "--topic=delegate"], None)]
+
+    out, seen = delivered({"source": "startup", "transcript_path": str(path)})
+    assert seen == [(["bootstrap"], None)]
+
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(mashu_args(argv))
+        failed = len(calls) == 1
+        return subprocess.CompletedProcess(argv, 2 if failed else 0, "" if failed else "rule\n", "")
+
+    event = {"source": "compact", "transcript_path": str(path)}
+    monkeypatch.setattr(sessionstart_guard.subprocess, "run", run)
+    monkeypatch.setattr(sessionstart_guard.sys, "stdin", io.StringIO(json.dumps(event)))
+    monkeypatch.setattr(sessionstart_guard.sys, "stdout", out := io.StringIO())
+    assert sessionstart_guard.main() == 0
+    assert calls == [["bootstrap", "--topic=delegate"], ["bootstrap"]]
+    assert out.getvalue().endswith("rule\n")
+
+
+def test_a_guard_stays_silent_only_where_the_last_compaction_redelivered_its_topic(
+    guarded, tmp_path
+):
+    call, seen, marker = guarded
+    path = tmp_path / "t.jsonl"
+    transcript(path, read("handover"), COMPACTION, reopened("  handover  (before delegate)"))
+    assert call({"prompt": "do it"}, transcript=path) == ""
+    assert seen == []
+
+    transcript(path, COMPACTION, reopened("  handover  (before delegate)"), COMPACTION)
+    assert "hand over the goal" in call({"prompt": "do it"}, transcript=path)
+    assert seen == [["guard", "--json", "--", "delegate"]]
+
+
+def test_bootstrap_prints_the_rules_of_the_topics_named_after_the_opening(committing_dsn, capsys):
+    from uuid import uuid4
+
+    from mashu import cli
+
+    def run(*argv):
+        assert cli.main(["--dsn", committing_dsn, *argv]) == 0
+        return capsys.readouterr().out
+
+    name, empty, action = (f"{p}-{uuid4().hex[:8]}" for p in ("handover", "empty", "act"))
+    run("topic", "--add", name, "--trigger", "Before handing work to a subagent")
+    run("topic", "--add", empty, "--trigger", "Never used")
+    run("remember", "name the goal and the finish line when handing work over", "--topic", name)
+    run("topic", "--edit", name, "--action", action)
+
+    out = run("bootstrap", f"--topic={empty}", "--topic=no-such-topic", f"--topic={name}")
+    tail = out.split(f"{cli.REREAD_HEADING}\n", 1)[1]
+    assert tail == (
+        f"  {name}  (before {action})\n"
+        "    name the goal and the finish line when handing work over\n"
+    )
+    assert cli.REREAD_HEADING == pretooluse_guard.REREAD_HEADING
+    assert cli.REREAD_HEADING not in run("bootstrap")

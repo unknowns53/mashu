@@ -80,16 +80,31 @@ COMPACTED = '"isCompactSummary":true'
 FOLLOWED = ".followed"
 
 
-def generation(transcript: str | None) -> int:
-    """How many times this session has been compacted."""
+#: Heads the rules the SessionStart hook redelivers after a compaction (mashu.cli.REREAD_HEADING).
+REREAD_HEADING = "topics read before the compaction"
+
+#: The redelivery runs as this hook; a quote of the heading elsewhere is not a delivery.
+REDELIVERED_BY = "SessionStart:compact"
+
+
+def history(transcript: str | None, action: str) -> tuple[int, bool]:
+    """How many times this session has been compacted, and whether the opening after the
+    last compaction already carried the rules of the topic this action leads to."""
     if not transcript:
-        return 0
+        return 0, False
+    compactions, reread = 0, False
+    before = f"(before {action})"
     try:
         with open(transcript, encoding="utf-8", errors="replace") as handle:
-            return sum(1 for line in handle if COMPACTED in line)
+            for line in handle:
+                if COMPACTED in line:
+                    compactions, reread = compactions + 1, False
+                elif REDELIVERED_BY in line and REREAD_HEADING in line and before in line:
+                    reread = True
     except OSError:
         # If the transcript cannot be read, preserve the previous generation.
-        return 0
+        return 0, False
+    return compactions, reread
 
 
 def action_for(event: dict) -> str | None:
@@ -123,10 +138,16 @@ def main() -> int:
 
     # The id becomes a file name, so nothing in it may name another directory.
     session = re.sub(r"[^A-Za-z0-9_-]", "_", str(event.get("session_id") or "unknown"))
-    marker = MARKERS / f"{session}.{action}.{generation(event.get('transcript_path'))}"
+    compactions, reread = history(event.get("transcript_path"), action)
+    marker = MARKERS / f"{session}.{action}.{compactions}"
     # The rules are shown once per session and compaction; a stop on every first call
     # cost more tempo than it saved.
     if marker.exists() or marker.with_name(marker.name + FOLLOWED).exists():
+        return 0
+    if reread:
+        # The compaction's opening already put this topic's rules back in the context.
+        MARKERS.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"topic": None, "reread": True}), encoding="utf-8")
         return 0
 
     # The project is routed from the session's directory, which the hook may not run in.

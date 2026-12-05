@@ -112,7 +112,7 @@ claude mcp add mashu `
 
 ### SessionStart hook で開始時の配信を自動化する
 
-`tools/sessionstart_guard.py` を SessionStart hook に登録すると、セッションの開始時と再開時に bootstrap の内容を配信する。compaction（文脈の要約）の後には、要約で欠落した内容をもう一度配信する。
+`tools/sessionstart_guard.py` を SessionStart hook に登録すると、セッションの開始時と再開時に bootstrap の内容を配信する。compaction（文脈の要約）の後には、要約で欠落した内容をもう一度配信する。そのとき、compaction の前にセッションが読んだ topic と、PreToolUse hook が示した topic の規則も添える。
 
 ~~~json
 {
@@ -152,7 +152,7 @@ Project は、Hermes のホームの `mashu-channels.json` で、スレッドか
 
 ### PreToolUse hook で特定操作の前に規則を示す
 
-`tools/pretooluse_guard.py` を PreToolUse hook に登録すると、action を結びつけた topic（[Topic](#topic) を参照）の規則を、その action に当たる tool call に `additionalContext` として配信する。呼び出しは止めない。初回の呼び出しと、compaction 後にそれぞれ 1 回ずつ配信する。topic に source があれば、規則の後に `Source: ...` の一行で原典を示す。
+`tools/pretooluse_guard.py` を PreToolUse hook に登録すると、action を結びつけた topic（[Topic](#topic) を参照）の規則を、その action に当たる tool call に `additionalContext` として配信する。呼び出しは止めない。初回の呼び出しと、compaction 後にそれぞれ 1 回ずつ配信する。compaction 後の再配信がその topic の規則を既に含んでいれば、その compaction の後には配信しない。topic に source があれば、規則の後に `Source: ...` の一行で原典を示す。
 
 ~~~json
 {

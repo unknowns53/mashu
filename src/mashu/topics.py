@@ -511,6 +511,28 @@ def topic_rules(cur: psycopg.Cursor, name: str) -> dict[str, Any]:
     }
 
 
+def reread(cur: psycopg.Cursor, names: list[str], project_id: UUID | None) -> list[dict[str, Any]]:
+    """The topics a session read before a compaction, with their rules, in the order named.
+
+    A name that is unknown, archived, empty, or not visible from this project is skipped:
+    the names come from the session's transcript, and the topic may have changed since.
+    """
+    cur.execute("SELECT to_regclass('topic') IS NOT NULL AS present")
+    if not cur.fetchone()["present"]:
+        return []
+    found = []
+    for name in dict.fromkeys(name.strip() for name in names if name and name.strip()):
+        row = get_topic(cur, name)
+        if row is None or row["archived_at"] is not None:
+            continue
+        if row["project_id"] not in (None, project_id):
+            continue
+        answer = topic_rules(cur, name)
+        if answer["memories"]:
+            found.append(answer)
+    return found
+
+
 def action_rules(
     cur: psycopg.Cursor, action: str, project_id: UUID | None
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:

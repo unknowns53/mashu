@@ -47,6 +47,9 @@ from mashu.errors import DuplicateTaskError, MashuError, RefusedError, RetiredCo
 
 ACTOR = "user"
 GUARD_HOLD = 2
+
+#: Heads the rules of topics read before a compaction; tools/pretooluse_guard.py looks for it.
+REREAD_HEADING = "topics read before the compaction"
 _DAYS = re.compile(r"^(\d+(?:\.\d+)?)(?:d)?$")
 
 #: The tables `show` reaches into, in the order it reports collisions.
@@ -304,6 +307,13 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         answer = application.bootstrap_preview(
             cur, cwd=os.getcwd(), actor=ACTOR, project=args.project
         )
+        reread = []
+        if args.topics:
+            if args.project is not None:
+                project_id = projects.require_project(cur, args.project)["project_id"]
+            else:
+                project_id = _routed_project(cur)[0]
+            reread = topics.reread(cur, args.topics, project_id)
     unapplied = answer.get("schema_pending") or []
     if unapplied:
         print(f"schema    {len(unapplied)} MIGRATION(S) PENDING: {', '.join(unapplied)}")
@@ -339,6 +349,17 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         f"temporary={answer.get('temporary_tokens', 0)}"
     )
     print(f"pending   {answer.get('pending', 0)}  (the user's review queue)")
+    if reread:
+        print(REREAD_HEADING)
+    for row in reread:
+        topic = row["topic"]
+        before = f"  (before {topic['action']})" if topic["action"] else ""
+        print(f"  {topic['name']}{before}")
+        for memory in row["memories"]:
+            print(f"    {memory['content']}")
+        source = topics.source_text(topic["source"])
+        if source:
+            print(f"    Source: {source}")
     return 0
 
 
@@ -1775,6 +1796,13 @@ def build_parser() -> argparse.ArgumentParser:
         examples=("mashu bootstrap", "mashu bootstrap --project des"),
     )
     bootstrap.add_argument("--project", help="the project to deliver, in place of the folder's")
+    bootstrap.add_argument(
+        "--topic",
+        dest="topics",
+        action="append",
+        metavar="NAME",
+        help="a topic the session read before a compaction; its rules follow the opening",
+    )
     bootstrap.set_defaults(func=cmd_bootstrap)
 
     remember = _command(
