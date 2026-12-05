@@ -81,7 +81,7 @@ FOLLOWED = ".followed"
 
 
 #: Heads the rules the SessionStart hook redelivers after a compaction (mashu.cli.REREAD_HEADING).
-REREAD_HEADING = "topics read before the compaction"
+REREAD_HEADING = "topic rules this session used before the compaction"
 
 #: The redelivery runs as this hook; a quote of the heading elsewhere is not a delivery.
 REDELIVERED_BY = "SessionStart:compact"
@@ -93,7 +93,7 @@ def history(transcript: str | None, action: str) -> tuple[int, bool]:
     if not transcript:
         return 0, False
     compactions, reread = 0, False
-    before = f"(before {action})"
+    before = f"(applies before: {action})"
     try:
         with open(transcript, encoding="utf-8", errors="replace") as handle:
             for line in handle:

@@ -49,7 +49,7 @@ ACTOR = "user"
 GUARD_HOLD = 2
 
 #: Heads the rules of topics read before a compaction; tools/pretooluse_guard.py looks for it.
-REREAD_HEADING = "topics read before the compaction"
+REREAD_HEADING = "topic rules this session used before the compaction"
 _DAYS = re.compile(r"^(\d+(?:\.\d+)?)(?:d)?$")
 
 #: The tables `show` reaches into, in the order it reports collisions.
@@ -353,7 +353,9 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         print(REREAD_HEADING)
     for row in reread:
         topic = row["topic"]
-        before = f"  (before {topic['action']})" if topic["action"] else ""
+        # The action is the topic's own setting, as `mashu topic` lists it, not how the
+        # session came by the topic; the PreToolUse hook reads it to stay silent.
+        before = f"  (applies before: {topic['action']})" if topic["action"] else ""
         print(f"  {topic['name']}{before}")
         for memory in row["memories"]:
             print(f"    {memory['content']}")

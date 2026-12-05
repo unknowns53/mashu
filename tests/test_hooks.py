@@ -283,12 +283,12 @@ def test_a_guard_stays_silent_only_where_the_last_compaction_redelivered_its_top
     guarded, tmp_path
 ):
     call, seen, marker = guarded
-    path = tmp_path / "t.jsonl"
-    transcript(path, read("handover"), COMPACTION, reopened("  handover  (before delegate)"))
+    path, line = tmp_path / "t.jsonl", "  handover  (applies before: delegate)"
+    transcript(path, read("handover"), COMPACTION, reopened(line))
     assert call({"prompt": "do it"}, transcript=path) == ""
     assert seen == []
 
-    transcript(path, COMPACTION, reopened("  handover  (before delegate)"), COMPACTION)
+    transcript(path, COMPACTION, reopened(line), COMPACTION)
     assert "hand over the goal" in call({"prompt": "do it"}, transcript=path)
     assert seen == [["guard", "--json", "--", "delegate"]]
 
@@ -311,7 +311,7 @@ def test_bootstrap_prints_the_rules_of_the_topics_named_after_the_opening(commit
     out = run("bootstrap", f"--topic={empty}", "--topic=no-such-topic", f"--topic={name}")
     tail = out.split(f"{cli.REREAD_HEADING}\n", 1)[1]
     assert tail == (
-        f"  {name}  (before {action})\n"
+        f"  {name}  (applies before: {action})\n"
         "    name the goal and the finish line when handing work over\n"
     )
     assert cli.REREAD_HEADING == pretooluse_guard.REREAD_HEADING
