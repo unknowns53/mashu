@@ -111,12 +111,13 @@ def test_a_machine_store_merges_once_with_its_history_and_shared_names(
         "shared",
     ]
     assert rows(target, "SELECT count(*) AS n FROM topic WHERE name = 'deploys'")[0]["n"] == 1
+    # Each machine's folder (stored as that platform writes paths) leads to the one project.
     routed = rows(
         target,
-        "SELECT p.name FROM route r JOIN project p USING (project_id) WHERE r.path_prefix = %s",
-        "C:/Users/someone/shared",
+        "SELECT p.name, count(*) AS n FROM route r JOIN project p USING (project_id) "
+        "GROUP BY p.name",
     )
-    assert routed == [{"name": "shared"}]
+    assert routed == [{"name": "shared", "n": 2}]
     task = rows(
         target,
         "SELECT p.name FROM task t JOIN project p USING (project_id) WHERE t.name = %s",
