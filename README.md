@@ -197,7 +197,7 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
 2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
 3. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
-4. 手元の Mac と Windows も同じ DB を見るように、`MASHU_DATABASE_URL` を新しい DB の接続文字列にする
+4. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` を設定している登録は、そちらが優先されるので外す
 
 ~~~json
 {
@@ -516,7 +516,8 @@ User が配信先の変更を指示した      → memory_redeliver
 
 | 変数 | 役割 |
 |---|---|
-| `MASHU_DATABASE_URL` | 接続先の PostgreSQL。既定値は `dbname=mashu` |
+| `MASHU_DATABASE_URL` | 接続先の PostgreSQL。無ければ `~/.config/mashu/database-url` の一行を読み、それも無ければ `dbname=mashu` |
+| `MASHU_DATABASE_URL_FILE` | 上の接続文字列のファイルの場所を差し替える |
 | `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
 | `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](#リモートから接続する)を参照 |
 | `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決に使用 |

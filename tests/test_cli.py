@@ -115,6 +115,20 @@ def test_serve_uses_the_explicit_dsn_for_server_transactions(committing_dsn, mon
     assert seen == [committing_dsn.removeprefix("dbname=")]
 
 
+def test_a_machine_file_names_the_store_when_no_environment_does(
+    committing_dsn, monkeypatch, tmp_path
+):
+    named = tmp_path / "database-url"
+    named.write_text(committing_dsn + "\n", encoding="utf-8")
+    monkeypatch.delenv("MASHU_DATABASE_URL", raising=False)
+    monkeypatch.setenv("MASHU_DATABASE_URL_FILE", str(named))
+    with db.transaction() as cur:
+        cur.execute("SELECT current_database() AS name")
+        assert cur.fetchone()["name"] == committing_dsn.removeprefix("dbname=")
+    monkeypatch.setenv("MASHU_DATABASE_URL", "dbname=not_the_selected_store")
+    assert db.dsn() == "dbname=not_the_selected_store"
+
+
 def test_a_topic_linked_to_an_action_holds_its_calls_until_unlinked(run, committing_dsn):
     import psycopg
 
