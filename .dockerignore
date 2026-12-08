@@ -1,0 +1,12 @@
+.git
+.venv
+backups
+desktop
+tests
+tools
+hooks
+**/__pycache__
+.env*
+.git-banned-patterns
+.mashu-guard-actions
+.capture.log

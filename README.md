@@ -179,6 +179,49 @@ delegate tool mcp__some-server__start_task
 remote-shell command \b(cluster-wrapper|scheduler-cmd)\b
 ~~~
 
+### リモートから接続する
+
+クラウドで動く agent は、手元の `mashu serve` を stdio で起動できず、外へ出られるのも HTTPS だけである。`mashu serve --http` は同じ tool を Streamable HTTP の `/mcp` で提供する。DB をネットワーク越しに使える PostgreSQL（pg_trgm が使えるもの）に置き、Mac、Windows、クラウドのすべてがその一つの DB を読み書きする。
+
+接続は次の二通りで認証する。
+
+| 方式 | 使う client | 設定 |
+|---|---|---|
+| OAuth | claude.ai のカスタムコネクタ、Claude Code の `claude mcp add --transport http` | `MASHU_LOGIN_PASSWORD`。サインインの途中で Mashu のページが開き、このパスワードで承認する |
+| 固定の bearer token | Claude Code の `.mcp.json` など、ヘッダーを送れる client | `MASHU_HTTP_TOKEN`（32 文字以上）。`Authorization: Bearer <token>` で送る |
+
+OAuth のクライアント登録、認可コード、access token、refresh token は、どれも `MASHU_AUTH_SECRET` で署名した値で、サーバーは何も保存しない。再起動しても、インスタンスが 0 台に縮んでもサインインは切れない。`MASHU_AUTH_SECRET` を変えると、すべての client がサインインし直しになる。refresh token を一つずつ失効させる手段は無い。登録できる戻り先は claude.ai の `https://claude.ai/api/mcp/auth_callback` と、loopback（`localhost`、`127.0.0.1`）だけである。
+
+導入は次の順に行う。
+
+1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
+2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
+3. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
+4. 手元の Mac と Windows も同じ DB を見るように、`MASHU_DATABASE_URL` を新しい DB の接続文字列にする
+
+~~~json
+{
+  "mcpServers": {
+    "mashu": {
+      "type": "http",
+      "url": "https://<MASHU_PUBLIC_URL のホスト>/mcp",
+      "headers": { "Authorization": "Bearer ${MASHU_HTTP_TOKEN}" }
+    }
+  }
+}
+~~~
+
+| 変数 | 内容 |
+|---|---|
+| `MASHU_DATABASE_URL` | 共有する DB の接続文字列 |
+| `MASHU_PUBLIC_URL` | サーバーの外から見た URL。https でなければならない |
+| `MASHU_AUTH_SECRET` | 署名の鍵。32 バイト以上のランダムな値（`openssl rand -hex 32` など） |
+| `MASHU_LOGIN_PASSWORD` | OAuth のサインインを承認するパスワード |
+| `MASHU_HTTP_TOKEN` | 固定の bearer token。使わないなら設定しない |
+| `MASHU_AGENT` | 書き込みの記録に残る名前。`Dockerfile` の既定は `claude@cloud` |
+
+書き込みは `MASHU_AGENT` の名前で記録されるので、手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシンを含めると、どのマシンから来た記録か区別できる。リモートのサーバーは Project のフォルダで起動しないので、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスなので、リモートだけで使うセッションでは動かない。CLAUDE.md に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節の行を置く。
+
 ## 日々の使い方
 
 ### User が操作する三つの画面
@@ -465,7 +508,7 @@ User が配信先の変更を指示した      → memory_redeliver
 | `mashu project`、`mashu folder`、`mashu topic` | Project、フォルダ、topic を一覧し、編集し、削除する |
 | `mashu task` | Task を一覧し、編集する |
 | `mashu guard ACTION` | ACTION に結びついた topic の規則を表示する。PreToolUse hook が呼ぶ |
-| `mashu serve` | MCP server を起動する |
+| `mashu serve` | MCP server を起動する。`--http` で Streamable HTTP の server になる |
 | `mashu desktop-backend` | デスクトップアプリが子プロセスとして起動する |
 | `mashu admin migrate` | 未適用の migration を実行する |
 
@@ -475,6 +518,7 @@ User が配信先の変更を指示した      → memory_redeliver
 |---|---|
 | `MASHU_DATABASE_URL` | 接続先の PostgreSQL。既定値は `dbname=mashu` |
 | `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
+| `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](#リモートから接続する)を参照 |
 | `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決に使用 |
 | `MASHU_BANNED_PATTERNS` | 書き込みを拒否する禁止パターンのファイルの場所。検査の仕組みは [docs/memory.md](docs/memory.md) に記載 |
 | `MASHU_GUARD_ACTIONS` | PreToolUse hook が action を判定する規則のファイルの場所。既定は `.mashu-guard-actions` |
@@ -577,7 +621,8 @@ main への push と pull request では、GitHub Actions の CI（`.github/work
 docs/memory.md               Memory の仕様書
 docs/project-state.md        Project State の仕様書
 migrations/                  連番の SQL。mashu admin migrate が順に実行する
-src/mashu/                   実装
+src/mashu/                   実装（remote.py が serve --http の認証）
+Dockerfile                   serve --http を動かすコンテナ
 desktop/                     Tauri のデスクトップアプリ（src-tauri/ が Rust、ui/ が画面）
 tests/                       実際の PostgreSQL に対するテスト
 tools/sessionstart_guard.py  SessionStart hook

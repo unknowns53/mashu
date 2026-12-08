@@ -379,11 +379,14 @@ def _project(cur: Any, name: str | None) -> tuple[UUID | None, str | None, bool]
     return project_id, row["name"] if row else None, routed
 
 
-def build_server() -> Any:
-    """Build the MCP server used by an agent session."""
+def build_server(**options: Any) -> Any:
+    """Build the MCP server used by an agent session.
+
+    `options` reach MCPServer as they are; the remote server passes its OAuth settings here.
+    """
     from mcp.server import MCPServer
 
-    server = MCPServer(name="mashu", instructions=INSTRUCTIONS)
+    server = MCPServer(name="mashu", instructions=INSTRUCTIONS, **options)
     limits = _limits()
     # Each client session runs its own stdio server process, so one id per build names it.
     session = uuid4()

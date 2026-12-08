@@ -1662,6 +1662,16 @@ def cmd_serve(args: argparse.Namespace) -> int:
         os.environ[db.DSN_ENV_VAR] = args.dsn
     if args.agent:
         os.environ["MASHU_AGENT"] = args.agent
+    if args.http:
+        from mashu import remote
+
+        try:
+            port = args.port if args.port is not None else int(os.environ.get("PORT") or 8000)
+            remote.main(args.host, port)
+        except (remote.ConfigError, ValueError) as error:
+            print(f"mashu serve --http: {error}", file=sys.stderr)
+            return 2
+        return 0
     from mashu import server
 
     server.main()
@@ -2405,14 +2415,29 @@ def build_parser() -> argparse.ArgumentParser:
     serve = _command(
         sub,
         "serve",
-        "run the MCP server on stdio",
+        "run the MCP server on stdio, or over HTTP with --http",
         description=(
             "Run Mashu as an MCP stdio server. MCP client configuration normally launches this "
-            "command; --agent labels agent-originated writes and overrides MASHU_AGENT."
+            "command; --agent labels agent-originated writes and overrides MASHU_AGENT. "
+            "--http serves the same tools over Streamable HTTP at /mcp for agents that reach "
+            "Mashu over the network; it needs MASHU_PUBLIC_URL, MASHU_AUTH_SECRET, and "
+            "MASHU_LOGIN_PASSWORD or MASHU_HTTP_TOKEN."
         ),
-        examples=("mashu serve --agent codex",),
+        examples=(
+            "mashu serve --agent codex",
+            "mashu serve --http --host 0.0.0.0 --agent claude@cloud",
+        ),
     )
     serve.add_argument("--agent", help="the name writes are attributed to")
+    serve.add_argument(
+        "--http", action="store_true", help="serve over Streamable HTTP instead of stdio"
+    )
+    serve.add_argument(
+        "--host", default="127.0.0.1", help="the address --http listens on (default 127.0.0.1)"
+    )
+    serve.add_argument(
+        "--port", type=int, help="the port --http listens on (default $PORT, else 8000)"
+    )
     serve.set_defaults(func=cmd_serve)
 
     admin = _command(
