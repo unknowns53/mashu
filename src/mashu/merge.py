@@ -126,7 +126,7 @@ def _names(cur: Any, table: str, key: str) -> dict[str, Any]:
 
 
 def _when(row: dict[str, Any]) -> datetime:
-    value = row.get("created_at") or row.get("recorded_at")
+    value = row.get("created_at") or row.get("proposed_at") or row.get("recorded_at")
     return value if isinstance(value, datetime) else EPOCH
 
 
@@ -210,9 +210,22 @@ def plan(source_dsn: str, target_dsn: str) -> Plan:
                 nodes[(table, ident)] = row
             result.present[table] = present
 
-        # Edges: a row waits for every row it points to that this merge also copies.
+        # Edges: a row waits for every row it points to that this merge also copies. A foreign
+        # key may name columns other than the primary key (memory_change names a revision by
+        # (memory_id, revision_id)), so rows are looked up by the referenced columns.
         waits: dict[tuple[str, tuple], set[tuple[str, tuple]]] = defaultdict(set)
-        single_keys = {table: pk for table, pk in keys.items()}
+        by_columns: dict[tuple[str, tuple[str, ...]], dict[tuple, tuple[str, tuple]]] = {}
+
+        def lookup(ref: str, refcols: list[str]) -> dict[tuple, tuple[str, tuple]]:
+            index_key = (ref, tuple(refcols))
+            if index_key not in by_columns:
+                by_columns[index_key] = {
+                    tuple(row[c] for c in refcols): node
+                    for node, row in nodes.items()
+                    if node[0] == ref
+                }
+            return by_columns[index_key]
+
         for (table, ident), row in nodes.items():
             for owner, columns, ref, refcols in foreign:
                 if owner != table:
@@ -220,10 +233,9 @@ def plan(source_dsn: str, target_dsn: str) -> Plan:
                 values = tuple(row[column] for column in columns)
                 if any(value is None for value in values):
                     continue
-                if refcols == single_keys.get(ref):
-                    target = (ref, values)
-                    if target in nodes and target != (table, ident):
-                        waits[(table, ident)].add(target)
+                target = lookup(ref, refcols).get(values)
+                if target is not None and target != (table, ident):
+                    waits[(table, ident)].add(target)
             for (owner, column), ref in ARRAY_REFERENCES.items():
                 if owner == table:
                     for value in row.get(column) or ():

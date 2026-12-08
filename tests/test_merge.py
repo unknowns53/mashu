@@ -57,6 +57,17 @@ def fill(dsn: str, monkeypatch: pytest.MonkeyPatch, tag: str, folder: str) -> di
         topic="deploys",
     )
     assert on_topic["ok"] is True, on_topic
+    # A change names the revision it acts on by (memory_id, revision_id), not by a primary key.
+    retired = call(
+        "memory_change_instructed",
+        memory_id=on_topic["memory"]["memory_id"],
+        operation="retire",
+        instruction=f"Retire the {tag} deploy rule",
+        conversation_ref="conversation:test",
+        request_id=str(uuid4()),
+        retire_reason="the pipeline checks it now",
+    )
+    assert retired["ok"] is True, retired
     pained = call(
         "pain_report",
         what=f"{tag} restarted the wrong service",
@@ -90,7 +101,7 @@ def test_a_machine_store_merges_once_with_its_history_and_shared_names(
     fill(source, monkeypatch, "win", "C:/Users/someone/shared")
     before = {
         table: rows(target, f"SELECT count(*) AS n FROM {table}")[0]["n"]
-        for table in ("memory", "ledger", "task", "ruling", "route", "event_log")
+        for table in ("memory", "memory_change", "ledger", "task", "ruling", "route", "event_log")
     }
     added = {table: rows(source, f"SELECT count(*) AS n FROM {table}")[0]["n"] for table in before}
 
