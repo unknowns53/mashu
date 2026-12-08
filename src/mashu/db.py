@@ -26,9 +26,14 @@ def dsn_file() -> pathlib.Path:
 
 
 def dsn() -> str:
-    """The connection string: the environment, else the machine's file, else the local default."""
-    named = os.environ.get(DSN_ENV_VAR)
-    if named:
+    """The connection string: the environment, else the machine's file, else the local default.
+
+    An environment that names only the default (`dbname=mashu`, as the README's MCP
+    registration used to) yields to the file, so a machine whose store moved needs no
+    client registered again.
+    """
+    named = (os.environ.get(DSN_ENV_VAR) or "").strip()
+    if named and named != DEFAULT_DSN:
         return named
     try:
         stored = dsn_file().read_text(encoding="utf-8").strip()

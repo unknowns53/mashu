@@ -125,6 +125,8 @@ def test_a_machine_file_names_the_store_when_no_environment_does(
     with db.transaction() as cur:
         cur.execute("SELECT current_database() AS name")
         assert cur.fetchone()["name"] == committing_dsn.removeprefix("dbname=")
+    monkeypatch.setenv("MASHU_DATABASE_URL", "dbname=mashu")
+    assert db.dsn() == committing_dsn
     monkeypatch.setenv("MASHU_DATABASE_URL", "dbname=not_the_selected_store")
     assert db.dsn() == "dbname=not_the_selected_store"
 
