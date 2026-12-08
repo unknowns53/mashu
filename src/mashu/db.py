@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pathlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -11,11 +12,29 @@ from psycopg.rows import dict_row
 
 DEFAULT_DSN = "dbname=mashu"
 DSN_ENV_VAR = "MASHU_DATABASE_URL"
+DSN_FILE_ENV_VAR = "MASHU_DATABASE_URL_FILE"
+
+
+def dsn_file() -> pathlib.Path:
+    """Where a machine keeps its connection string when no environment carries it.
+
+    The desktop app, hooks, and MCP clients each start mashu with their own environment, so
+    one file reaches every one of them when the store moves off this machine.
+    """
+    named = os.environ.get(DSN_FILE_ENV_VAR)
+    return pathlib.Path(named) if named else pathlib.Path.home() / ".config/mashu/database-url"
 
 
 def dsn() -> str:
-    """The connection string, from the environment or the local default."""
-    return os.environ.get(DSN_ENV_VAR) or DEFAULT_DSN
+    """The connection string: the environment, else the machine's file, else the local default."""
+    named = os.environ.get(DSN_ENV_VAR)
+    if named:
+        return named
+    try:
+        stored = dsn_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        stored = ""
+    return stored or DEFAULT_DSN
 
 
 def connect(conninfo: str | None = None) -> psycopg.Connection:
