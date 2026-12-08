@@ -1645,6 +1645,36 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_merge_from(args: argparse.Namespace) -> int:
+    from mashu import merge
+
+    target = args.dsn or db.dsn()
+    try:
+        planned = merge.plan(args.source, target)
+    except (merge.MergeError, psycopg.Error) as error:
+        print(f"merge-from: {error}", file=sys.stderr)
+        return 1
+    if planned.matched_projects:
+        print("projects joined by name: " + ", ".join(sorted(planned.matched_projects)))
+    if planned.matched_topics:
+        print("topics joined by name: " + ", ".join(sorted(planned.matched_topics)))
+    for table in sorted(set(planned.copy) | set(planned.present)):
+        copied, present = planned.copy.get(table, 0), planned.present.get(table, 0)
+        if copied or present:
+            print(f"{table:28} copy {copied:5}  already there {present:5}")
+    total = sum(planned.copy.values())
+    if not args.apply:
+        print(f"{total} rows would be copied; nothing written. Run again with --apply.")
+        return 0
+    try:
+        written = merge.apply(target, planned.rows)
+    except psycopg.Error as error:
+        print(f"merge-from: nothing written: {error}", file=sys.stderr)
+        return 1
+    print(f"copied {written} rows")
+    return 0
+
+
 def cmd_gui(args: argparse.Namespace) -> int:
     from mashu import gui
 
@@ -2454,6 +2484,24 @@ def build_parser() -> argparse.ArgumentParser:
         "apply the migrations not yet applied",
         examples=("mashu admin migrate",),
     ).set_defaults(func=cmd_migrate)
+    merge_from = _command(
+        admin_sub,
+        "merge-from",
+        "copy another store's records into this one",
+        description=(
+            "Copy every record of the store at SOURCE into this store, keeping ids and history. "
+            "Projects and topics whose names this store already has are joined to those; "
+            "settings stay this store's. Without --apply it only reports what it would copy. "
+            "Running it again copies nothing twice."
+        ),
+        examples=(
+            "mashu admin merge-from 'dbname=mashu host=localhost'",
+            "mashu admin merge-from 'dbname=mashu host=localhost' --apply",
+        ),
+    )
+    merge_from.add_argument("source", help="the connection string of the store to copy from")
+    merge_from.add_argument("--apply", action="store_true", help="write, in one transaction")
+    merge_from.set_defaults(func=cmd_merge_from)
     return parser
 
 
