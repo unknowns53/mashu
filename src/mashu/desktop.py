@@ -14,7 +14,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -192,12 +193,17 @@ def home(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
 def choices(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
     """The names and fixed choices the forms offer."""
     limits = settings.limits(cur)
-    return {
-        "projects": [row["name"] for row in projects.list_projects(cur)],
-        "topics": [
-            {"topic_id": row["topic_id"], "name": row["name"], "trigger": row["trigger"]}
-            for row in topics.list_topics(cur)
+    # Whole project rows, so a store without archived_at (before 0021) still answers.
+    project_rows, topic_rows = db.fetch_each(
+        cur,
+        [
+            "SELECT * FROM project ORDER BY name",
+            "SELECT topic_id, name, trigger FROM topic WHERE archived_at IS NULL ORDER BY name",
         ],
+    )
+    return {
+        "projects": [row["name"] for row in project_rows if not row.get("archived_at")],
+        "topics": topic_rows,
         "outcomes": list(tasks.OUTCOMES),
         "artifact_kinds": list(task_history.ARTIFACT_KINDS),
         "prevention_kinds": list(ledger.PREVENTION_KINDS),
@@ -1071,14 +1077,50 @@ READS = frozenset(
 )
 
 
-def answer(dsn: str | None, line: str, kept: db.KeptConnection | None = None) -> dict[str, Any]:
-    """The reply to one request line, on `kept` when the caller holds a connection."""
+#: How many reads of one batch run at once, each on a kept connection of its own.
+BATCH_WIDTH = 4
+
+
+def answer(
+    dsn: str | None,
+    line: str,
+    kept: db.KeptConnection | None = None,
+    readers: Sequence[db.KeptConnection] = (),
+) -> dict[str, Any]:
+    """The reply to one request line, on `kept` when the caller holds a connection.
+
+    A `batch` request carries several requests and is answered with their replies in order.
+    When all of them only read, they run at once on `readers`: the app sends what one page
+    needs together, and against a distant store each request is mostly waiting.
+    """
     try:
         request = json.loads(line)
     except json.JSONDecodeError as error:
         return {"id": None, "ok": False, "error": f"not JSON: {error}"}
     if not isinstance(request, dict):
         return {"id": None, "ok": False, "error": "a request must be a JSON object"}
+    if request.get("op") != "batch":
+        return _answer(dsn, request, kept)
+    calls = (request.get("args") or {}).get("calls")
+    if not isinstance(calls, list) or not all(isinstance(call, dict) for call in calls):
+        return {"id": request.get("id"), "ok": False, "error": "calls must be a list of requests"}
+    requests = [{**call, "id": index} for index, call in enumerate(calls)]
+    if len(readers) > 1 and len(requests) > 1 and all(r.get("op") in READS for r in requests):
+        with ThreadPoolExecutor(max_workers=min(len(readers), len(requests))) as pool:
+            replies = list(
+                pool.map(
+                    lambda pair: _answer(dsn, pair[1], readers[pair[0] % len(readers)]),
+                    enumerate(requests),
+                )
+            )
+    else:
+        replies = [_answer(dsn, each, kept) for each in requests]
+    return {"id": request.get("id"), "ok": True, "result": {"replies": replies}}
+
+
+def _answer(
+    dsn: str | None, request: dict[str, Any], kept: db.KeptConnection | None
+) -> dict[str, Any]:
     request_id, op = request.get("id"), request.get("op")
     if op not in OPERATIONS and op not in OWN_TRANSACTIONS:
         return {"id": request_id, "ok": False, "error": f"unknown op {op!r}"}
@@ -1118,15 +1160,18 @@ def serve(dsn: str | None, source: TextIO | None = None, sink: TextIO | None = N
     if sink is None:
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
         sink = sys.stdout
-    # The app sends every request down one pipe, so one connection serves them all.
-    kept = db.KeptConnection(dsn)
+    # The app sends every request down one pipe, so one connection serves them all; the
+    # others are opened only when a batch of reads first needs them.
+    readers = [db.KeptConnection(dsn) for _ in range(BATCH_WIDTH)]
+    kept = readers[0]
     try:
         for line in source:
             if not line.strip():
                 continue
-            reply = json.dumps(answer(dsn, line, kept), ensure_ascii=False, default=str)
-            sink.write(reply + "\n")
+            reply = answer(dsn, line, kept, readers)
+            sink.write(json.dumps(reply, ensure_ascii=False, default=str) + "\n")
             sink.flush()
     finally:
-        kept.close()
+        for each in readers:
+            each.close()
     return 0
