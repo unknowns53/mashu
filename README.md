@@ -533,7 +533,7 @@ User が配信先の変更を指示した      → memory_redeliver
 
 ## デスクトップアプリの仕組み
 
-`desktop/` は Tauri 2 で作成したアプリである。アプリは `mashu desktop-backend` を子プロセスとして起動し、標準入出力に JSON を一行ずつ流して要求と応答をやりとりする。書き込みは TUI と同じ関数（`review_actions`、`memory_actions`、`task_actions`、`application`）を通るので、version の照合、容量の上限は TUI と同様に機能する。
+`desktop/` は Tauri 2 で作成したアプリである。アプリは `mashu desktop-backend` を子プロセスとして起動し、標準入出力に JSON を一行ずつ流して要求と応答をやりとりする。DB への接続は 1 本を開いたまま使い回すので、Neon のように遠い DB でも要求ごとの接続の手間がかからない。`mashu serve` も同じように接続を使い回す。書き込みは TUI と同じ関数（`review_actions`、`memory_actions`、`task_actions`、`application`）を通るので、version の照合、容量の上限は TUI と同様に機能する。
 
 起動する `mashu` は次の順に探す。
 

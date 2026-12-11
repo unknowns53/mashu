@@ -1718,6 +1718,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         os.environ[db.DSN_ENV_VAR] = args.dsn
     if args.agent:
         os.environ["MASHU_AGENT"] = args.agent
+    db.keep_connection()
     if args.http:
         from mashu import remote
 

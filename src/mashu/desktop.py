@@ -151,8 +151,20 @@ def _topic(args: Args) -> dict[str, Any] | None:
 
 
 def status(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
-    """The counts the tray shows and the notifications compare between polls."""
-    snapshot = application.status_snapshot(cur)
+    """The counts the tray shows and the notifications compare between polls.
+
+    It is asked every minute, so it reads only these counts rather than the whole snapshot
+    the Settings status page shows.
+    """
+    cur.execute(
+        f"""
+        SELECT count(*) FILTER (WHERE n.deferred_at IS NULL) AS ready,
+               count(*) FILTER (WHERE n.deferred_at IS NOT NULL) AS deferred,
+               (SELECT count(*) FROM memory_change WHERE status = 'pending') AS changes
+        FROM nomination n WHERE {nominations.QUEUED}
+        """
+    )
+    counts = cur.fetchone()
     proposals = [
         {
             "task_id": row["task"]["task_id"],
@@ -164,13 +176,12 @@ def status(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
         for row in tasks.task_list(cur, activity="open")
         if row["proposal"] is not None
     ]
-    cur.execute("SELECT count(*) AS n FROM memory_change WHERE status = 'pending'")
     return {
-        "pending_ready": snapshot.pending_ready,
-        "pending_deferred": snapshot.pending_deferred,
-        "memory_changes": cur.fetchone()["n"],
+        "pending_ready": counts["ready"],
+        "pending_deferred": counts["deferred"],
+        "memory_changes": counts["changes"],
         "close_proposals": proposals,
-        "schema_pending": list(snapshot.schema_pending),
+        "schema_pending": migrate.pending(cur),
     }
 
 
@@ -1059,8 +1070,8 @@ READS = frozenset(
 )
 
 
-def answer(dsn: str | None, line: str) -> dict[str, Any]:
-    """The reply to one request line."""
+def answer(dsn: str | None, line: str, kept: db.KeptConnection | None = None) -> dict[str, Any]:
+    """The reply to one request line, on `kept` when the caller holds a connection."""
     try:
         request = json.loads(line)
     except json.JSONDecodeError as error:
@@ -1076,6 +1087,17 @@ def answer(dsn: str | None, line: str) -> dict[str, Any]:
     try:
         if op in OWN_TRANSACTIONS:
             result = OWN_TRANSACTIONS[op](dsn, args)
+        elif kept is not None:
+            try:
+                with kept.transaction(read_only=op in READS) as cur:
+                    result = OPERATIONS[op](cur, args)
+            except psycopg.OperationalError:
+                # A store that dropped the kept connection fails the first statement; a read
+                # changed nothing, so it is run once more on a new connection.
+                if op not in READS:
+                    raise
+                with kept.transaction(read_only=True) as cur:
+                    result = OPERATIONS[op](cur, args)
         else:
             opened = db.read_only if op in READS else db.transaction
             with opened(dsn) as cur:
@@ -1095,10 +1117,15 @@ def serve(dsn: str | None, source: TextIO | None = None, sink: TextIO | None = N
     if sink is None:
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
         sink = sys.stdout
-    for line in source:
-        if not line.strip():
-            continue
-        reply = json.dumps(answer(dsn, line), ensure_ascii=False, default=str)
-        sink.write(reply + "\n")
-        sink.flush()
+    # The app sends every request down one pipe, so one connection serves them all.
+    kept = db.KeptConnection(dsn)
+    try:
+        for line in source:
+            if not line.strip():
+                continue
+            reply = json.dumps(answer(dsn, line, kept), ensure_ascii=False, default=str)
+            sink.write(reply + "\n")
+            sink.flush()
+    finally:
+        kept.close()
     return 0

@@ -354,7 +354,7 @@ def card_breakdown(name: str, state: dict[str, Any]) -> dict[str, int]:
     return breakdown
 
 
-def _budget_report(name: str, state: dict[str, Any], limits: dict[str, int]) -> dict[str, int]:
+def budget_report(name: str, state: dict[str, Any], limits: dict[str, int]) -> dict[str, int]:
     """Where a state stands against the card and full-detail ceilings."""
     card_tokens = card_cost(name, state)
     card_limit = limits["task_card_capacity"]
@@ -424,7 +424,7 @@ def task_get(cur: psycopg.Cursor, task_id: UUID) -> dict[str, Any]:
     result = _split(row)
     return {
         **result,
-        **_budget_report(result["task"]["name"], result["state"], settings.limits(cur)),
+        **budget_report(result["task"]["name"], result["state"], settings.limits(cur)),
     }
 
 

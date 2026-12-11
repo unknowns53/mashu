@@ -83,18 +83,15 @@ def task_project_choices(cur: psycopg.Cursor, *, cwd: str | None) -> ProjectChoi
 
 def task_view(cur: psycopg.Cursor, activity: str) -> list[dict[str, Any]]:
     """One task view, each task with the history a person may read or search."""
-    return [
-        task_history.expanded_task(
-            cur,
-            row["task"]["task_id"],
-            attempts=True,
-            decisions=True,
-            artifacts=True,
-            checkpoints=True,
-            withdrawn_rulings=True,
-        )
-        for row in tasks.task_list(cur, activity=activity)
-    ]
+    return task_history.expanded_tasks(
+        cur,
+        tasks.task_list(cur, activity=activity),
+        attempts=True,
+        decisions=True,
+        artifacts=True,
+        checkpoints=True,
+        withdrawn_rulings=True,
+    )
 
 
 def create_task(
