@@ -458,7 +458,7 @@ MCP tool は 18 個存在する。引数と制限は各 tool の説明として�
 | Memory | `memory_admit` | User が残すよう求めた規則を、指示の原文つきの candidate にする。「エージェントの承認」がオンなら、その場で採用する |
 | Memory | `memory_nominate` | agent 自身の置き換え案の後継を candidate として作成する |
 | Memory | `memory_change_propose` | agent 自身の変更案（retire、replace、restore、redeliver）を proposal として置く |
-| Memory | `memory_change_apply` | User が承認した proposal を適用する |
+| Memory | `memory_change_apply` | User が承認した proposal を適用する。「エージェントの承認」がオフなら置き換えの proposal は適用せず、User が review で適用する |
 | Memory | `memory_change_instructed` | User が指示した retire、置き換え、復帰を、提案から適用まで一回で実行する。置き換えは「エージェントの承認」がオフなら提案にとどめ、User が review で適用する |
 | Memory | `memory_redeliver` | User が指示した配信先の変更を、提案から適用まで一回で実行する |
 | Memory | `memory_change_withdraw` | 不要となった proposal を取り下げる |
