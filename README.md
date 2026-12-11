@@ -591,7 +591,7 @@ uv run ruff format
 
 ### テスト
 
-テストは実際の PostgreSQL に対して実行し、テスト用の DB を実行ごとに作成する。DB の名前の既定は `mashu_test` で、`MASHU_TEST_DB` で変更可能。テストは一つの DB を共有し、各テストの前に TRUNCATE で空にする。追記のみの表の trigger を `session_replication_role = replica` で外すので、テストを実行する role には superuser の権限が必要である。
+テストは実際の PostgreSQL に対して実行し、テスト用の DB を実行ごとに作成する。DB の名前の既定は `mashu_test` で、`MASHU_TEST_DB` で変更可能。テストは一つの DB を共有し、各テストの前に DELETE で空にする。TRUNCATE はテーブルのファイルを作り直し、そのたびに PostgreSQL の checkpoint で fsync が増えるので使わない。追記のみの表の trigger を `session_replication_role = replica` で外すので、テストを実行する role には superuser の権限が必要である。
 
 main への push と pull request では、GitHub Actions の CI（`.github/workflows/ci.yml`）が ruff の検査とテストを実行する。テストは Ubuntu の Python 3.11 と 3.13、Windows の Python 3.13 で、それぞれ PostgreSQL 17 に対して実行される。
 
@@ -602,7 +602,7 @@ main への push と pull request では、GitHub Actions の CI（`.github/work
 - 不変条件は、MCP、service、DB のうち一か所でのみ確認する
 - 画面や CLI の文言ではなく、DB の状態を確認する
 
-実際の呼び出し元（MCP の tool、CLI、TUI、git hook）が作成しない入力や状態のテストは追加しない。TUI の見た目（列幅、カーソル位置、端末の高さ、ANSI の有無）やキーの移動だけを確認するテストも追加しない。
+実際の呼び出し元（MCP の tool、CLI、TUI、git hook）が作成しない入力や状態のテストは追加しない。TUI の見た目（列幅、カーソル位置、端末の高さ、ANSI の有無）やキーの移動だけを確認するテストも追加しない。DB を作るのは、conftest が実行の始めに用意する DB と、2 つの store を要する `admin merge-from` のテストの DB だけにする。1 回の作成で PostgreSQL の fsync が数百回発生するので、古いスキーマの DB の再現のように、テストのために DB を作るテストは追加しない。
 
 ### リリース
 

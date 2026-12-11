@@ -153,9 +153,3 @@ def test_a_machine_store_merges_once_with_its_history_and_shared_names(
     assert "copied 0 rows" in capsys.readouterr().out
     for table, count in settled.items():
         assert rows(target, f"SELECT count(*) AS n FROM {table}")[0]["n"] == count
-
-
-def test_stores_at_different_schema_versions_are_not_merged(dsn, old_store, capsys):
-    source = old_store("0027")
-    assert cli.main(["--dsn", dsn, "admin", "merge-from", source, "--apply"]) == 1
-    assert "different schema versions" in capsys.readouterr().err

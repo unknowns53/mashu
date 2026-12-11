@@ -641,17 +641,6 @@ def test_a_task_whose_lease_has_run_out_is_listed_only_when_it_is_asked_for(run,
     assert short in out
 
 
-# a checkout ahead of its database (13.2)
-@pytest.mark.parametrize("command", [["review", "--changes", "--list"], ["status"]])
-def test_a_store_behind_the_code_says_so_instead_of_raising(capsys, old_store, command):
-    behind = old_store("0010_topics.sql")
-
-    code = cli.main(["--dsn", behind, *command])
-    captured = capsys.readouterr()
-    assert code == 1 and "behind the code" in captured.err
-    assert "0010_topics.sql" in captured.err
-
-
 @pytest.mark.parametrize(
     "argv",
     [
