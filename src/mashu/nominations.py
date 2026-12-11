@@ -9,13 +9,13 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from mashu import approvals, capacity, config, events, match, redact, settings, topics
+from mashu import approvals, capacity, config, events, match, redact, settings
 from mashu.errors import MashuError, RefusedError
 
 KINDS = ("incident", "rederivation", "user_explicit", "proposed")
 
 #: What the ledger records when an agent carries an instruction in (5.1).
-CLAIMED_WHAT = "a user instruction carried by an agent; admission records its approval source"
+CLAIMED_WHAT = "a user instruction carried by an agent, waiting for the user's own admission"
 PROPOSED_WHAT = "a successor an agent drafted for its own replace proposal, not a user instruction"
 
 #: What an agent is told when the instruction it carries repeats something already withdrawn.
@@ -230,15 +230,20 @@ def _nominate(
     why: str | None,
     join_pending: bool,
     stated: tuple[str, str, str],
+    claim: str | None = None,
 ) -> dict[str, Any]:
-    """Write the ledger row and the candidate for a body someone stated, ledger kind first."""
+    """Write the ledger row and the candidate for a body someone stated, ledger kind first.
+
+    `claim` is added to the ledger row's account under the reason, for the reviewer to read.
+    """
     from mashu import memories
 
     ledger_kind, nomination_kind, default_what = stated
 
     why = (why or "").strip() or None
     memories.check_body(content, limit=settings.limit(cur, "content_limit"), why=why)
-    verdict = redact.gate({"content": content, "why": why})
+    verdict = redact.gate({"content": content, "why": why, "claim": claim})
+    what = "\n".join(part for part in (why or default_what, claim) if part)
 
     cur.execute(
         "SELECT pg_advisory_xact_lock(%s, %s)", (capacity.LOCK_NAMESPACE, capacity.LOCK_PAIN)
@@ -253,7 +258,7 @@ def _nominate(
         VALUES (%s, %s, %s, %s, %s)
         RETURNING ledger_id
         """,
-        (ledger_kind, why or default_what, content, project_id, actor),
+        (ledger_kind, what, content, project_id, actor),
     )
     ledger_id = cur.fetchone()["ledger_id"]
     events.record(cur, "pain_recorded", actor, ledger_id=ledger_id, detail={"kind": ledger_kind})
@@ -645,107 +650,45 @@ def admit(
     return result
 
 
-#: Why a one-call remember stopped at the queue instead of admitting.
-_STOP_EXISTING = (
-    "this content joined an already pending candidate whose body and evidence you have not "
-    "read, so nothing was admitted. Read the returned nomination; if the user's instruction "
-    "covers it, call memory_admit with its nomination_id and nomination version."
-)
-_STOP_CONFLICT = (
-    "this content repeats Memory retired as withdrawn or legacy, so nothing was admitted. "
-    "Show the user the returned conflicts; if they address them, call memory_admit with the "
-    "nomination_id, nomination version, conflict_ids, and conflict_instruction."
-)
-
-
-def remember_explicit(
+def file_instructed(
     cur: psycopg.Cursor,
     *,
     content: str,
     actor: str,
     approval: dict[str, Any],
-    request_id: UUID,
     project_id: UUID | None = None,
-    delivery: str | None = None,
-    topic_id: UUID | None = None,
-    new_topic: dict[str, Any] | None = None,
     why: str | None = None,
 ) -> dict[str, Any]:
-    """Nominate an instruction the agent carries and admit it at once when nothing needs reading.
+    """Queue a rule an agent says the user asked to keep, for the user to admit in review.
 
-    A stop keeps the ledger row and nomination, as memory_nominate would, so the agent can
-    continue with an admission by id. Any other refusal propagates and writes nothing.
-    `new_topic` (name, trigger, project_id) is opened only on the way to admitting, so a stop
-    or a refusal leaves no empty topic behind.
+    The server cannot tell whether the user said the quoted words or meant them as a standing
+    rule, so an agent's call never makes Memory: the quote and its conversation reference go
+    into the ledger row the review shows as evidence, and only the user's admission decides.
     """
-    filed = topic_id or new_topic
-    chosen_delivery = delivery or ("topic" if filed else "project" if project_id else "always")
-    settings = {
-        "actor": actor,
-        "delivery": chosen_delivery,
-        "project_id": project_id,
-        "project_override": True,
-        "topic_id": topic_id,
-        "approval": approval,
-        "request_id": request_id,
-    }
-
-    # The nomination a first call created is no longer pending, so a replay has to find it
-    # before nominating again or it would file a second candidate for the same request.
-    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (str(request_id),))
-    cur.execute("SELECT * FROM nomination WHERE admit_request_id = %s", (request_id,))
-    replay = cur.fetchone()
-    if replay is not None:
-        if replay["content"] != content:
-            raise MashuError("request_id was already used for a different Memory admission")
-        memory = admit(
-            cur,
-            replay["nomination_id"],
-            expected_version=replay["admit_request"]["expected_version"],
-            **settings,
-        )
-        verdict = redact.check({"content": content})
-        gate = {"unchecked": verdict.unchecked}
-        if verdict.malformed:
-            gate["malformed"] = verdict.malformed
-        return _remembered(memory, replay, replay["evidence"][0], gate)
-
-    nominated = nominate_user_explicit(
-        cur, content=content, actor=actor, project_id=project_id, why=why
+    instruction = (approval.get("instruction") or "").strip()
+    if not instruction:
+        raise MashuError("instruction needs the user's words that asked for this rule")
+    claim = f"the user's words as the agent quoted them: {instruction}"
+    if approval.get("conversation_ref"):
+        claim += f" ({approval['conversation_ref']})"
+    nominated = _nominate(
+        cur,
+        content=content,
+        actor=actor,
+        project_id=project_id,
+        why=why,
+        join_pending=True,
+        stated=("claimed", "user_explicit", CLAIMED_WHAT),
+        claim=claim,
     )
-    nomination = nominated["nomination"]
-    if nominated["nomination_existing"]:
-        return {"admitted": False, "stopped": _STOP_EXISTING, **nominated}
-    blocking = blocking_conflicts(conflict_rows(cur, nomination["conflicts"]))
-    if not approvals.acknowledges_conflicts(approval, blocking):
-        return {"admitted": False, "stopped": _STOP_CONFLICT, **nominated}
-
-    if new_topic is not None:
-        settings["topic_id"] = topics.open_instructed(
-            cur, new_topic, approval=approval, actor=actor
-        )
-    memory = admit(
-        cur, nomination["nomination_id"], expected_version=nomination["version"], **settings
-    )
-    gate = {key: nominated[key] for key in ("unchecked", "malformed") if key in nominated}
-    return _remembered(memory, nomination, nominated["ledger_id"], gate)
+    return {"queued": True, "note": _QUEUED_NOTE, **nominated}
 
 
-def _remembered(
-    memory: dict[str, Any],
-    nomination: dict[str, Any],
-    ledger_id: UUID,
-    gate: dict[str, Any],
-) -> dict[str, Any]:
-    # Built only from rows an admission freezes, so a replay answers exactly as the first call.
-    return {
-        "admitted": True,
-        "memory": memory,
-        "nomination_id": nomination["nomination_id"],
-        "ledger_id": ledger_id,
-        "conflicts": nomination["conflict_snapshot"],
-        **gate,
-    }
+#: What an agent is told after filing, so it does not report the rule as remembered.
+_QUEUED_NOTE = (
+    "not Memory yet: the candidate waits in the user's review queue, and only the user admits "
+    "it. Tell the user it is waiting for their review; do not say it was remembered."
+)
 
 
 def decline(cur: psycopg.Cursor, nomination_id: UUID, *, actor: str, reason: str) -> dict[str, Any]:

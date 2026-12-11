@@ -410,18 +410,22 @@ def test_a_long_body_carried_over_unchanged_still_passes(cur, project_id, monkey
         assert (row["content"], row["status"]) == (body, "active"), carry.__name__
 
 
-def test_why_is_kept_on_the_evidence_that_memory_get_returns(mcp):
+def test_why_is_kept_on_the_evidence_that_memory_get_returns(mcp, dsn):
     why = "a body averaging 200 chars hid the rule under the measurement that taught it"
-    answer = mcp(
-        "memory_admit",
-        request_id=str(uuid4()),
-        instruction="Remember this rule",
-        content=RULE,
-        why=why,
-    )
+    answer = mcp("memory_nominate", content=RULE, why=why)
     assert answer["ok"] is True
+    with db.transaction(dsn) as cur:
+        memory = nominations.admit(
+            cur,
+            answer["nomination"]["nomination_id"],
+            actor="user",
+            delivery="always",
+            expected_version=answer["nomination"]["version"],
+            approval={"kind": "user_direct"},
+            request_id=uuid4(),
+        )
 
-    got = mcp("memory_get", memory_id=answer["memory"]["memory_id"])["memory"]
+    got = mcp("memory_get", memory_id=str(memory["memory_id"]))["memory"]
     assert got["content"] == RULE
     assert [row["what"] for row in got["basis"]] == [why]
 

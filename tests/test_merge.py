@@ -10,7 +10,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from conftest import ADMIN_DSN, TEST_DB, emptied, fresh_database
-from mashu import cli, server
+from mashu import cli, nominations, server, topics
 from mashu.migrate import migrate
 
 
@@ -32,6 +32,25 @@ def tools(dsn: str, monkeypatch: pytest.MonkeyPatch):
     )
 
 
+def admit_filed(dsn: str, filed: dict, *, delivery: str, topic: str | None = None) -> dict:
+    """Admit a candidate an agent filed, as the user does in review."""
+    assert filed["ok"] is True, filed
+    nomination = filed["nomination"]
+    with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+        topic_id = topics.get_topic(cur, topic)["topic_id"] if topic else None
+        memory = nominations.admit(
+            cur,
+            nomination["nomination_id"],
+            actor="user",
+            delivery=delivery,
+            expected_version=nomination["version"],
+            topic_id=topic_id,
+            approval={"kind": "user_direct"},
+            request_id=uuid4(),
+        )
+    return {"ok": True, "memory": {"memory_id": str(memory["memory_id"])}}
+
+
 def fill(dsn: str, monkeypatch: pytest.MonkeyPatch, tag: str, folder: str) -> dict:
     """A store as a machine's sessions leave it: projects, rules, evidence, a task and rulings."""
     assert cli.main(["--dsn", dsn, "project", "--add", "shared", "--folder", folder]) == 0
@@ -40,23 +59,25 @@ def fill(dsn: str, monkeypatch: pytest.MonkeyPatch, tag: str, folder: str) -> di
         cli.main(["--dsn", dsn, "topic", "--add", "deploys", "--trigger", "Before deploying"]) == 0
     )
     call = tools(dsn, monkeypatch)
-    admitted = call(
-        "memory_admit",
-        request_id=str(uuid4()),
-        instruction=f"Remember the {tag} rule",
-        content=f"Always check the {tag} runbook before restarting anything",
+    admitted = admit_filed(
+        dsn,
+        call(
+            "memory_admit",
+            instruction=f"Remember the {tag} rule",
+            content=f"Always check the {tag} runbook before restarting anything",
+        ),
         delivery="always",
     )
-    assert admitted["ok"] is True, admitted
-    on_topic = call(
-        "memory_admit",
-        request_id=str(uuid4()),
-        instruction=f"Remember the {tag} deploy rule",
-        content=f"Deploy {tag} only after the smoke test passes",
+    on_topic = admit_filed(
+        dsn,
+        call(
+            "memory_admit",
+            instruction=f"Remember the {tag} deploy rule",
+            content=f"Deploy {tag} only after the smoke test passes",
+        ),
         delivery="topic",
         topic="deploys",
     )
-    assert on_topic["ok"] is True, on_topic
     # A change names the revision it acts on by (memory_id, revision_id), not by a primary key.
     retired = call(
         "memory_change_instructed",

@@ -70,9 +70,10 @@ INSTRUCTIONS = (
     "knowledge was there, name where (violated_memory_id, ignored_task_id, ignored_source) "
     "and no candidate is made; a one-time fix, such as editing a doc, is "
     "prevention_kind='work' with task_id. "
-    "Durable Memory changes need the user's explicit instruction. Asked to remember a "
-    "standing rule, call memory_admit; 'remember' can also mean take it to heart, so ask "
-    "before writing when the user named neither Mashu nor a lasting rule. Retire, replace, "
+    "Durable Memory changes need the user's explicit instruction. Asked to keep a "
+    "standing rule, queue it with memory_admit for the user's review. "
+    "'Remember' can also mean take it to heart, so ask first unless the user named Mashu "
+    "or a lasting rule. Retire, replace, "
     "or restore as asked takes memory_change_instructed, a delivery move memory_redeliver; "
     "a standing proposal they approve memory_change_apply; your own idea goes to "
     "memory_change_propose and stays pending, and your confidence or their silence is not "
@@ -556,127 +557,42 @@ def build_server(**options: Any) -> Any:
 
     @server.tool(
         description=(
-            "Admit a new Memory with explicit instruction provenance.\n\n"
-            "Admit only a standing rule the user asked Mashu to keep. What the user decided for "
-            "current work belongs in the task's rulings, and an expiring condition in the user's "
-            "Temporary Context (`mashu remember --until`); offer those instead. Choose the "
-            "delivery by where forgetting breaks work: `always` anywhere, `project` in one "
-            "place, `topic` in one kind of work. Left out, delivery is the project routed from "
-            "the server's working directory, or always when that directory is unrouted, so "
-            "pass it, and tell the user which delivery and project the answer shows. "
-            "Pass `content` (and optional `project`): the "
-            "nomination and admission happen in one call. If it joins an already pending "
-            "candidate or repeats withdrawn or legacy retired Memory, it stops with "
-            "`admitted: false` and returns the nomination to read; then pass that "
-            f"`nomination_id` and its `version` as `nomination_version`. {_PROVENANCE} "
-            "Invalidated or legacy conflicts need `conflict_ids` and a `conflict_instruction` "
-            "in which the user addresses them. "
-            "For a rule the user wants read only during one kind of work, pass "
-            "`delivery='topic'` and a `topic` name. A topic that does not exist yet is opened "
-            "with the rule, never without it, and needs `topic_trigger` (one sentence saying "
-            "when to read it); `project` names where it is listed, or omit it for every session. "
-            "`topic_source` optionally names where the new topic's long form lives, as a path "
-            "from the vault or repository root with an optional #heading."
-            f"\n\n{body_contract} `why` goes with `content`, not with `nomination_id`."
+            "File a standing rule the user asked Mashu to keep, for the user to admit in "
+            "review.\n\n"
+            "Nothing becomes Memory here: the rule waits in the user's review queue with your "
+            "quote of their words, and only the user admits it, choosing its delivery there. "
+            "Tell the user it is waiting for their review, not that it was remembered. "
+            "Call it only when the user named Mashu or memory, or asked for a rule that lasts "
+            "beyond this work; a correction of what you just did is to be followed, not filed. "
+            "What the user decided for current work belongs in the task's rulings, and an "
+            "expiring condition in the user's Temporary Context (`mashu remember --until`); "
+            "offer those instead. Pass `instruction`, a short exact quote of the user's words "
+            "asking for it, and the `conversation_ref` it came from (a path under the home "
+            "directory is stored from ~); `project` names the project it is about. If the "
+            "content joins an already pending candidate, your quote is added to that "
+            "candidate's evidence."
+            f"\n\n{body_contract}"
         )
     )
     def memory_admit(
-        request_id: UUID,
+        content: str,
         instruction: str,
-        nomination_id: UUID | None = None,
-        nomination_version: int | None = None,
-        content: str | None = None,
         conversation_ref: str | None = None,
-        conflict_ids: list[UUID] | None = None,
-        conflict_instruction: str | None = None,
-        delivery: str | None = None,
         project: str | None = None,
-        topic: str | None = None,
-        topic_trigger: str | None = None,
         why: str | None = None,
-        topic_source: str | None = None,
     ) -> dict[str, Any]:
-        if topic_trigger is not None and topic is None:
-            return _failure(MashuError("topic_trigger opens the topic named by topic; pass both"))
-        if topic_source is not None and topic is None:
-            return _failure(MashuError("topic_source belongs to the topic named by topic"))
-        if (nomination_id is None) == (content is None):
-            return _failure(
-                MashuError("pass exactly one of nomination_id (with nomination_version) or content")
-            )
-        if nomination_id is not None and nomination_version is None:
-            return _failure(MashuError("nomination_id needs the nomination_version you read"))
-        if content is not None and nomination_version is not None:
-            return _failure(
-                MashuError("nomination_version belongs with nomination_id, not with content")
-            )
-        if why is not None and content is None:
-            return _failure(
-                MashuError(
-                    "why belongs with content; a pending nomination already carries its "
-                    "evidence, so admit it by nomination_id without why"
-                )
-            )
-        approval = _instructed(
-            instruction,
-            conversation_ref,
-            conflict_ids=conflict_ids or [],
-            conflict_instruction=conflict_instruction,
-        )
         try:
-            with capacity.doors("mcp"), db.transaction() as cur:
-                topic_id, new_topic = None, None
-                if topic:
-                    listed = (
-                        projects.require_project(cur, project)["project_id"] if project else None
-                    )
-                    topic_id, new_topic = topics.for_filing(
-                        cur, topic, topic_trigger, listed, topic_source
-                    )
-                if content is not None:
-                    project_id, _, _ = _project(cur, project)
-                    answer = nominations.remember_explicit(
-                        cur,
-                        content=content,
-                        actor=actor(),
-                        approval=approval,
-                        request_id=request_id,
-                        project_id=project_id,
-                        delivery=delivery,
-                        topic_id=topic_id,
-                        new_topic=new_topic,
-                        why=why,
-                    )
-                    return _plain({"ok": answer["admitted"], **answer})
-                if new_topic is not None:
-                    topic_id = topics.open_instructed(
-                        cur, new_topic, approval=approval, actor=actor()
-                    )
-                cur.execute("SELECT * FROM nomination WHERE nomination_id = %s", (nomination_id,))
-                nomination = cur.fetchone()
-                if nomination is None:
-                    raise MashuError(f"no nomination {nomination_id}")
-                project_id = (
-                    projects.require_project(cur, project)["project_id"]
-                    if project
-                    else nomination["project_id"]
-                )
-                chosen_delivery = delivery or (
-                    "topic" if topic_id else "project" if project_id else "always"
-                )
-                result = nominations.admit(
+            with db.transaction() as cur:
+                project_id, _, _ = _project(cur, project)
+                answer = nominations.file_instructed(
                     cur,
-                    nomination_id,
+                    content=content,
                     actor=actor(),
-                    delivery=chosen_delivery,
-                    expected_version=nomination_version,
+                    approval=_instructed(instruction, conversation_ref),
                     project_id=project_id,
-                    project_override=True,
-                    topic_id=topic_id,
-                    approval=approval,
-                    request_id=request_id,
+                    why=why,
                 )
-                return _plain({"ok": True, "memory": result})
+                return _plain({"ok": True, **answer})
         except MashuError as error:
             return _failure(error)
 

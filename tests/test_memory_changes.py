@@ -395,7 +395,6 @@ def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn):
             cur, memory, "retire", retirement_kind="withdrawn", retire_reason="now verified"
         )
 
-    admitted = mcp("memory_admit", request_id=str(uuid4()), instruction="do it", content=SUCCESSOR)
     applied = mcp(
         "memory_change_apply",
         change_id=str(proposal["change_id"]),
@@ -404,12 +403,10 @@ def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn):
         instruction="do it",
     )
 
-    assert admitted["ok"] is True and applied["ok"] is True
+    assert applied["ok"] is True
     with db.transaction(dsn) as cur:
         change = memory_changes.get(cur, proposal["change_id"])
-        cur.execute("SELECT approval_source FROM nomination")
-        nominated = cur.fetchone()["approval_source"]
-    assert change["approval_source"]["kind"] == nominated["kind"] == "user_instruction"
+    assert change["approval_source"]["kind"] == "user_instruction"
 
 
 def test_memory_redeliver_proposes_and_applies_an_instructed_move_in_one_call(

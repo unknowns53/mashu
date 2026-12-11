@@ -218,7 +218,7 @@ def test_a_carried_instruction_reaches_the_queue_once_and_stops_there(cur, proje
     evidence = cur.fetchone()
     assert evidence["kind"] == "claimed"
     assert evidence["prevention"] == HOLE
-    assert "approval source" in evidence["what"]
+    assert evidence["what"] == nominations.CLAIMED_WHAT
     assert evidence["created_by"] == "the agent"
     assert count(cur, "memory") == 0
 
@@ -269,16 +269,20 @@ def test_a_banned_pattern_in_an_instruction_quote_is_refused(cur, field):
     approval = {**REMEMBER, field: "write SECRETMARKER9 into the memory"}
     with pytest.raises(RefusedError):
         admit_on_instruction(cur, nomination, approval)
-    # A one-call remember raises the refusal instead of stopping at a candidate.
-    with pytest.raises(RefusedError):
-        nominations.remember_explicit(
-            cur, content=OTHER_HOLE, actor="agent", approval=approval, request_id=uuid4()
-        )
     assert count(cur, "memory") == 0
     cur.execute(
         "SELECT status FROM nomination WHERE nomination_id = %s", (nomination["nomination_id"],)
     )
     assert cur.fetchone()["status"] == "pending"
+
+
+@pytest.mark.parametrize("field", ["instruction", "conversation_ref"])
+def test_filing_refuses_a_banned_pattern_in_the_quote_and_writes_nothing(cur, field):
+    approval = {**REMEMBER, field: "write SECRETMARKER9 into the memory"}
+    with pytest.raises(RefusedError):
+        nominations.file_instructed(cur, content=OTHER_HOLE, actor="agent", approval=approval)
+    assert count(cur, "nomination") == 0
+    assert count(cur, "ledger") == 0
 
 
 def test_admission_rejects_a_candidate_whose_content_changed_after_reading(cur):
@@ -334,134 +338,67 @@ def test_evidence_is_added_once_and_never_to_a_candidate_already_decided(cur):
     assert nominations.add_evidence(cur, nomination_id, later["ledger_id"], actor="agent") is None
 
 
-# an explicit remember carried in one call
-def test_one_call_nominates_and_admits_with_the_same_provenance_and_replays_its_answer(
-    cur, project_id
-):
-    request_id = uuid4()
-    got = nominations.remember_explicit(
+# an instruction an agent carries
+def test_a_carried_instruction_waits_in_the_queue_with_the_quote_for_the_reviewer(cur, project_id):
+    got = nominations.file_instructed(
         cur,
         content=HOLE,
         actor="the agent",
         approval=REMEMBER,
-        request_id=request_id,
         project_id=project_id,
+        why="the server failed twice on a stale schema",
     )
 
-    assert got["admitted"] is True
-    memory = got["memory"]
-    assert memory["content"] == HOLE
-    assert memory["created_by"] == "the agent"
-    assert memory["delivery"] == "project"
-    assert memory["project_id"] == str(project_id)
-    assert memory["evidence"] == [str(got["ledger_id"])]
-
-    cur.execute("SELECT * FROM nomination WHERE nomination_id = %s", (got["nomination_id"],))
+    assert got["queued"] is True
+    assert "not Memory yet" in got["note"]
+    assert count(cur, "memory") == 0
+    nomination = got["nomination"]
+    assert nomination["status"] == "pending"
+    assert nomination["kind"] == "user_explicit"
+    assert nomination["project_id"] == project_id
+    cur.execute(
+        "SELECT kind, what, prevention FROM ledger WHERE ledger_id = %s", (got["ledger_id"],)
+    )
     row = cur.fetchone()
-    assert row["kind"] == "user_explicit"
-    assert row["status"] == "admitted"
-    assert row["decided_by"] == "the agent"
-    assert row["admit_request_id"] == request_id
-    assert row["approval_source"] == REMEMBER
-    cur.execute("SELECT kind, prevention FROM ledger WHERE ledger_id = %s", (got["ledger_id"],))
-    assert cur.fetchone() == {"kind": "claimed", "prevention": HOLE}
-
-    retire(cur, memory, "the admitted rule later stopped applying", "withdrawn")
-    again = nominations.remember_explicit(
-        cur,
-        content=HOLE,
-        actor="agent",
-        approval=REMEMBER,
-        request_id=request_id,
-        project_id=project_id,
+    assert (row["kind"], row["prevention"]) == ("claimed", HOLE)
+    assert row["what"] == (
+        "the server failed twice on a stale schema\n"
+        f"the user's words as the agent quoted them: {REMEMBER['instruction']} "
+        f"({REMEMBER['conversation_ref']})"
     )
-    assert again == got
-    assert count(cur, "nomination") == 1
-    assert count(cur, "ledger") == 1
 
-    with pytest.raises(MashuError, match="request_id was already used"):
-        nominations.remember_explicit(
-            cur, content=OTHER_HOLE, actor="agent", approval=REMEMBER, request_id=request_id
+    # Only the user's admission makes it Memory.
+    memory = admit_on_instruction(cur, nomination, REMEMBER)
+    assert memory["content"] == HOLE
+
+
+def test_a_carried_instruction_joins_a_pending_candidate_as_more_evidence(cur):
+    waiting = nominations.nominate_user_explicit(cur, content=HOLE, actor="agent")["nomination"]
+
+    got = nominations.file_instructed(cur, content=SAME_HOLE, actor="agent", approval=REMEMBER)
+
+    assert got["nomination_existing"] is True
+    assert got["nomination"]["nomination_id"] == waiting["nomination_id"]
+    assert got["ledger_id"] in got["nomination"]["evidence"]
+    assert count(cur, "memory") == 0
+
+
+def test_filing_needs_the_users_words(cur):
+    with pytest.raises(MashuError, match="instruction needs"):
+        nominations.file_instructed(
+            cur, content=HOLE, actor="agent", approval={**REMEMBER, "instruction": "  "}
         )
 
 
-def test_a_one_call_remember_stops_at_a_pending_candidate_it_has_not_read(cur):
-    waiting = nominations.nominate_user_explicit(cur, content=HOLE, actor="agent")["nomination"]
-
-    got = nominations.remember_explicit(
-        cur, content=SAME_HOLE, actor="agent", approval=REMEMBER, request_id=uuid4()
+def test_memory_admit_over_mcp_files_a_candidate_and_admits_nothing(mcp):
+    got = mcp(
+        "memory_admit",
+        content=HOLE,
+        instruction="Mashu に覚えておいて",
+        conversation_ref="conversation:turn-3",
     )
 
-    assert got["admitted"] is False
-    assert "pending candidate" in got["stopped"]
-    assert got["nomination_existing"] is True
-    assert got["nomination"]["nomination_id"] == waiting["nomination_id"]
-    assert got["nomination"]["content"] == HOLE
-    assert got["ledger_id"] in got["nomination"]["evidence"]
-    assert count(cur, "memory") == 0
-    cur.execute(
-        "SELECT status FROM nomination WHERE nomination_id = %s", (waiting["nomination_id"],)
-    )
-    assert cur.fetchone()["status"] == "pending"
-
-
-def test_a_one_call_remember_stops_at_an_unaddressed_withdrawn_conflict(cur):
-    retired = retired_admission(cur)
-
-    got = nominations.remember_explicit(
-        cur, content=SAME_HOLE, actor="agent", approval=REMEMBER, request_id=uuid4()
-    )
-
-    assert got["admitted"] is False
-    assert "withdrawn or legacy" in got["stopped"]
-    assert got["nomination_existing"] is False
+    assert got["ok"] is True
+    assert got["queued"] is True
     assert got["nomination"]["status"] == "pending"
-    assert got["nomination"]["conflicts"] == [UUID(retired["memory_id"])]
-    assert count(cur, "memory WHERE status = 'active'") == 0
-    cur.execute(
-        "SELECT status, admit_request_id FROM nomination WHERE nomination_id = %s",
-        (got["nomination"]["nomination_id"],),
-    )
-    assert cur.fetchone() == {"status": "pending", "admit_request_id": None}
-
-    # The stopped candidate continues through the admission by id, unchanged.
-    approval = {**REMEMBER, "conflict_ids": [retired["memory_id"]], **ANYWAY}
-    assert admit_on_instruction(cur, got["nomination"], approval)["content"] == SAME_HOLE
-
-
-def test_a_one_call_remember_admits_through_a_conflict_it_already_addresses(cur):
-    retired = retired_admission(cur)
-    got = nominations.remember_explicit(
-        cur,
-        content=SAME_HOLE,
-        actor="agent",
-        approval={**REMEMBER, "conflict_ids": [retired["memory_id"]], **ANYWAY},
-        request_id=uuid4(),
-    )
-    assert got["admitted"] is True
-    assert [row["memory_id"] for row in got["conflicts"]] == [retired["memory_id"]]
-
-
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        ({"nomination_id": str(uuid4()), "nomination_version": 1, "content": HOLE}, "exactly one"),
-        ({}, "exactly one"),
-        ({"nomination_id": str(uuid4())}, "nomination_version"),
-        ({"content": HOLE, "nomination_version": 3}, "nomination_version"),
-    ],
-)
-def test_memory_admit_takes_one_of_a_nomination_at_its_version_or_content(
-    monkeypatch, arguments, message
-):
-    pytest.importorskip("mcp.server")
-    import asyncio
-
-    from mashu import server
-
-    # Argument checks answer before any connection; a missing database proves it.
-    monkeypatch.setenv("MASHU_DATABASE_URL", "dbname=mashu_test_never_created")
-    base = {"request_id": str(uuid4()), "instruction": "r"}
-    result = asyncio.run(server.build_server().call_tool("memory_admit", {**base, **arguments}))
-    assert result.structured_content["ok"] is False
-    assert message in result.structured_content["error"]
+    assert "memory" not in got

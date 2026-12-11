@@ -103,17 +103,15 @@ append-only の記録で、1 エントリが一度の痛みに対応する。
 候補（nomination）を作れるのは二経路である。
 
 1. `pain_report` の incident（自動生成）
-2. Agent が会話中の User の記録指示を運ぶ場合（`memory_admit` に本文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。`why` を添えると、その行の `what` に理由が残る。候補の作成と採用は同じ transaction で行い、1 回の呼び出しで完了する。実行者は Agent のまま記録し、承認根拠に短い原文と取得可能な会話参照を別に記録する）
+2. Agent が会話中の User の記録指示を運ぶ場合（`memory_admit` に本文と指示の短い原文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。その行の `what` には、`why` を添えたときはその理由、その下に Agent が引いた原文と会話参照が入る。候補は pending のまま残り、採用は User が review で行う）
 
-incident から自動生成した候補と、Agent 自身の追加・変更案は pending のまま残る。**明示指示を受けて Agent が実行する新規採用や変更には、別画面での再承認を要求しない。** 出所には `user_instruction` と指示の短い原文、会話参照を記録し、actor は Agent として残す。MCP の Tool は承認の種類を引数に取らず、サーバーが `user_instruction` を記録する。Agent が実行できる承認はそれしか無いので、引数にしても誤りの元にしかならない。これは認証ではなく監査用の出所記録であり、サーバーは会話中に本当にその指示があったか検証できない。Agent 自身の有用性判断、confidence、反対が無かったことは承認ではない。MCP instructions と運用上の信頼でこの境界を守る。
+incident から自動生成した候補、Agent が運んだ記録指示、Agent 自身の追加・変更案は、どれも pending のまま残る。**新しい本文を Memory にできるのは User の review と直接操作だけである。**サーバーは会話中に本当にその指示があったかも、User がその場の注意でなく続く規則として残すつもりだったかも検証できないので、Agent が引いた原文を採用の根拠にしない。Agent は User のその場の訂正を恒久規則と取り違えることがあり、MCP instructions の文面ではそれを止められないので、この境界はコードで守る。**明示指示を受けて Agent が実行する retire・置換・復帰・配信の変更には、別画面での再承認を要求しない。** 出所には `user_instruction` と指示の短い原文、会話参照を記録し、actor は Agent として残す。MCP の Tool は承認の種類を引数に取らず、サーバーが `user_instruction` を記録する。Agent が実行できる承認はそれしか無いので、引数にしても誤りの元にしかならない。これは認証ではなく監査用の出所記録であり、サーバーは会話中に本当にその指示があったか検証できない。Agent 自身の有用性判断、confidence、反対が無かったことは承認ではない。MCP instructions と運用上の信頼でこの境界を守る。
 
-新規採用は常に明示指示の根拠を伴う `memory_admit` を通る。`memory_nominate` は候補を作るだけで採用せず、Agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**Agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として Agent の実行とは区別する。
+`memory_nominate` は候補を作るだけで採用せず、Agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**Agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として Agent の実行とは区別する。
 
-本文を渡された `memory_admit` は、Agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、Agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。Agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。
+`memory_admit` の本文が既存の pending 候補と照合で一致したときは、新しい候補を作らず、その候補の evidence に `ledger` の行を足す。応答は候補が待ち行列にあることを告げ、Agent が User に「記憶した」と報告しないよう文面で指示する。delivery と topic は User が review で選ぶので、`memory_admit` は Project だけを受け取り、topic も作らない。
 
-`memory_admit` で `delivery='topic'` にまだ無い topic を指定するときは、発動条件の一文（`topic_trigger`）と、見出しを載せる Project（省略すると全セッション）を添える。topic は記憶の採用に進む直前に同じ transaction で作り、採用せずに止まった場合も、容量の判定などで拒否された場合も作らない。空の topic を残さないためである。作成の event には採用と同じ承認出所を記録する。発動条件が無いときは、何を渡せばよいかを示して拒否する。既にある topic に発動条件を渡せるのは、その topic と同じ発動条件・Project のとき（同じ request の再送）だけである。新しい topic の原典（5 節の source）は `topic_source` で添えられ、既にある topic に渡せるのは同じ source のときだけである。
-
-直接操作では User が delivery を選ぶ。会話中の明示指示から Agent が採用する場合は、nomination の Project と既定 delivery を使い、必要な指定は提案に含める。
+採用するときは User が delivery を選ぶ。
 
 **重複の防止は照合が担い、lock は同時到着だけを担う。**候補の生成前に pending の候補と照合し、閾値以上なら新規候補を作らず今回の `ledger` の行を既存候補の evidence に追加する。同じ規則が待ち行列に二行並ぶと、人は二度決めても配信の容量には一つしか載せられず、しかも重複は読むまで見えない。ただし二度目・三度目の痛みを捨ててよいわけではない。**何回起きたかは、配信の容量に載せるかどうかの判断のほとんどを占める。**保留中（`deferred_at`）の候補に evidence が付いた場合は保留を解いて一覧へ戻す。保留は「今は決めない」という当時の状況についての判断であり、その後さらに痛んだなら状況が変わっている。保留の理由（`defer_reason`）は残し、次の読み手が自分の以前の言葉を新しい痛みの隣で読めるようにする。
 
@@ -122,8 +120,8 @@ incident から自動生成した候補と、Agent 自身の追加・変更案�
 | 経路 | 扱い |
 |---|---|
 | `pain_report`（1） | 通常の条件で候補を生成し、衝突した tombstone の id を `conflicts` に記録する。active な後継と一致すれば配信問題として扱う |
-| `memory_admit` に本文を渡す経路（2） | 候補に衝突した tombstone を記録する。withdrawn / legacy はその conflict を踏まえた明示指示なしに採用できず、採用せずに候補を返す。relocated / superseded は警告として応答に含める |
-| `memory_admit` / `memory_change_apply` | nomination または proposal の version、対象、後継内容・Project・evidence、conflict の現在状態を照合し、読み取り後に変わっていたら拒否する。適用承認根拠を event に保存する |
+| `memory_admit` に本文を渡す経路（2） | 候補に衝突した tombstone を記録し、review に表示する |
+| review での採用 / `memory_change_apply` | nomination または proposal の version、対象、後継内容・Project・evidence、conflict の現在状態を照合し、読み取り後に変わっていたら拒否する。適用承認根拠を event に保存する |
 | CLI / TUI の直接操作（登録、本文の書き換え、Temporary Context からの変換） | 直接操作として `user_direct` を保存する。withdrawn / legacy の conflict は理由を見せ、対象 ID の明示的な確認を要求する |
 
 衝突を候補に積んで運ぶことで、新しい反証は候補一覧から消えない。一方で withdrawn / legacy は理由を確認して、それを踏まえて採用する明示指示がなければ適用されない。
@@ -257,7 +255,7 @@ Memories TUI の `c` とデスクトップアプリは、active な Memory と T
 | `memory_list` | 指定 Project に届く active な記憶を列挙する。`always`（または `global`）は全セッションへ push される記憶を返す。`topic` を渡すと、その topic の発動条件・source（vault のノートなら `source_path` と `source_exists`）と規則の本文を返し、読んだことをセッション単位で event_log に残す |
 | `memory_get` | 指定した Memory の本文、revision、evidence、retire の情報を返す。retire された Memory の本文は明示取得でのみ読む |
 | `memory_nominate` | Agent 自身の replace 提案の後継を pending 候補として作るだけで採用しない。kind = `proposed` で記録し、他の候補に合流しない。本文は上限（既定 120 字）までで、理由は `why` に渡す |
-| `memory_admit` | 承認根拠を必須にして採用する。本文を渡すと候補の作成と採用を 1 回で行い（本文は 120 字まで、理由は `why`）、合流した既存候補や未対応の withdrawn / legacy conflict があれば採用せず候補を返す。候補 ID で採用するときは読み取った nomination version を必須にする。まだ無い topic は発動条件つき（原典を指すなら `topic_source` も）で指定すると記憶とともに作る。実行者 Agent と `user_instruction` の出所を別に保存し、request replay には初回応答を返す |
+| `memory_admit` | User の指示の原文を必須にして、kind = `user_explicit` の候補を作る（本文は 120 字まで、理由は `why`）。採用はしない。似た pending 候補があればその evidence に加える |
 | `memory_change_propose` | Agent 自身の retire / replace / restore / redeliver 案を作成・更新する。redeliver は本文を変えずに配信条件だけを変え、まだ無い topic を名前と発動条件つきで指定すると適用時にその topic を作る。replace は後継 nomination version と配信条件を固定する |
 | `memory_change_apply` | proposal version、対象 revision、conflict、承認根拠、request ID を照合して一度だけ適用する |
 | `memory_redeliver` | User が指示した配信条件の変更を、redeliver 案の作成と適用まで一つの transaction で行う。Project は一つだけ取り、所属 Project が変わらなければほかの届け先を保つ。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
@@ -323,7 +321,7 @@ event_log         全操作の記録。append-only
 
 pgvector と埋め込みモデルは使わない。拡張は pg_trgm のみ。
 
-`memory_nominate` と、採用せずに止まった `memory_admit` が返す nomination は `version` と evidence（根拠の `ledger` の行）のほかに `conflicts`（衝突した retire された Memory の id）を持つ。本文・project・kind・evidence・conflict が変わるたびに version を進め、候補 ID で採用する `memory_admit` は読み取った version を必須で照合する。conflict 配列に外部キーは張らないが、Memory 行は削除されず retire されるだけなので、書いた時点の id は後から必ず解決できる。
+`memory_nominate` と `memory_admit` が返す nomination は `version` と evidence（根拠の `ledger` の行）のほかに `conflicts`（衝突した retire された Memory の id）を持つ。本文・project・kind・evidence・conflict が変わるたびに version を進め、候補 ID で採用する review は読み取った version を必須で照合する。conflict 配列に外部キーは張らないが、Memory 行は削除されず retire されるだけなので、書いた時点の id は後から必ず解決できる。
 
 `memory_change` は対象 Memory ID と revision、operation、変更内容、根拠、提案者、version、状態、承認根拠、idempotency request ID を保持する。replace 提案は読み取った後継 nomination version を受け取り、後継の本文、Project、kind、evidence、conflicts の snapshot を保持する。提案前または適用前に後継が変わっていれば拒否し、再読と提案更新を要求する。後継の delivery と project は提案に固定し、既定では旧 Memory から引き継ぐ。変更する場合は `successor_settings`（`delivery`・`project_id`、topic なら `topic`）として提案 version に含め、適用 event にも記録する。旧 Memory の retire と後継の採用は同じ transaction で確定する。replace の retirement_kind は `superseded` しか取り得ないので、省略されればそれを補う。
 

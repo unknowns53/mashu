@@ -59,7 +59,7 @@ Mashu
 | 履歴 | revision | ruling と終了（定着・上書き・取り下げ）、close 時の checkpoint |
 | 終了 | retire / replace / restore。理由と retire の種類（`retirement_kind`）を記録 | close（User）/ dormant（lease） |
 
-Project State から Memory への昇格経路は作らない。作業中に恒久規則が見つかったなら、それは通常どおり `pain_report` の実証経路か、User の明示指示による `memory_admit` を通る。
+Project State から Memory への昇格経路は作らない。作業中に恒久規則が見つかったなら、それは通常どおり `pain_report` の実証経路か、User の明示指示を受けた `memory_admit` から review を通る。
 
 ### 3.1 信頼境界 — 明示指示と Project State の継続更新
 

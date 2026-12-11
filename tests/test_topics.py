@@ -314,22 +314,8 @@ def test_delivery_moves_into_and_out_of_a_topic_but_a_topic_rule_never_turns_tem
     assert details[1]["from_topic_id"] == str(subject["topic_id"])
 
 
-def test_admission_files_a_candidate_under_a_topic_and_its_project(cur, project_id):
+def test_review_admission_files_a_candidate_under_a_topic_and_its_project(cur, project_id):
     subject = topic(cur, project_id=project_id)
-    answer = nominations.remember_explicit(
-        cur,
-        content=LEVER,
-        actor="agent",
-        approval={"kind": "user_instruction", "instruction": "remember this for difficulty"},
-        request_id=uuid4(),
-        delivery="topic",
-        topic_id=subject["topic_id"],
-    )
-    assert answer["admitted"] is True
-    assert answer["memory"]["delivery"] == "topic"
-    assert answer["memory"]["topic_id"] == str(subject["topic_id"])
-    assert answer["memory"]["project_id"] == str(project_id)
-
     nomination = nominations.nominate_user_explicit(cur, content=PLACEMENT, actor="agent")[
         "nomination"
     ]
@@ -350,7 +336,7 @@ def test_admission_files_a_candidate_under_a_topic_and_its_project(cur, project_
 # the MCP boundary
 
 
-def test_memory_list_and_admit_reach_a_topic_by_name_for_this_server_session(mcp, dsn):
+def test_memory_list_reaches_a_topic_by_name_for_this_server_session(mcp, dsn):
     from mashu import db
 
     assert "exactly one" in mcp("memory_list")["error"]
@@ -376,62 +362,6 @@ def test_memory_list_and_admit_reach_a_topic_by_name_for_this_server_session(mcp
         sessions = {row["detail"]["session"] for row in cur.fetchall()}
     assert len(sessions) == 1
     assert second["ok"] is True
-
-    answer = mcp(
-        "memory_admit",
-        request_id=str(uuid4()),
-        instruction="remember this for release branches",
-        content=f"tag the release commit before branching {uuid4().hex}",
-        delivery="topic",
-        topic=name,
-    )
-    assert answer["ok"] is True
-    assert answer["memory"]["delivery"] == "topic"
-
-
-def test_memory_admit_opens_a_new_topic_only_with_its_trigger_and_only_if_the_rule_lands(
-    mcp, dsn, monkeypatch
-):
-    from mashu import db
-
-    trigger = "Before branching a release"
-    base = {
-        "instruction": "remember this for release branches",
-        "delivery": "topic",
-        "topic": "release",
-    }
-    missing = mcp("memory_admit", request_id=str(uuid4()), content=LEVER, **base)
-    assert missing["ok"] is False
-    assert "topic_trigger" in missing["error"] and "project" in missing["error"]
-
-    monkeypatch.setenv("MASHU_ALWAYS_CAPACITY", "5")
-    refused = mcp(
-        "memory_admit", request_id=str(uuid4()), content=LEVER, topic_trigger=trigger, **base
-    )
-    assert f"'release (1 rule): {trigger}'" in refused["error"]
-    assert "has 5 tokens free" in refused["error"]
-    assert "memory_redeliver" in refused["error"] and "mashu " not in refused["error"]
-    monkeypatch.delenv("MASHU_ALWAYS_CAPACITY")
-    assert mcp("memory_nominate", content=PLACEMENT)["ok"] is True
-    stopped = mcp(
-        "memory_admit", request_id=str(uuid4()), content=PLACEMENT, topic_trigger=trigger, **base
-    )
-    assert stopped["admitted"] is False
-    with db.transaction(dsn) as cur:
-        assert topics.get_topic(cur, "release") is None
-        project = projects.create_project(cur, name="enrai", actor="user")
-
-    request = {"request_id": str(uuid4()), "content": LEVER, "topic_trigger": trigger, **base}
-    made = mcp("memory_admit", project="enrai", **request)
-    assert made["ok"] is True
-    assert mcp("memory_admit", project="enrai", **request) == made
-    with db.transaction(dsn) as cur:
-        opened = topics.get_topic(cur, "release")
-        cur.execute("SELECT detail FROM event_log WHERE event_type = 'topic_created'")
-        created = cur.fetchone()["detail"]
-    assert (opened["trigger"], opened["project_id"]) == (trigger, project["project_id"])
-    assert made["memory"]["topic_id"] == str(opened["topic_id"])
-    assert created["approval_source"]["instruction"] == base["instruction"]
 
 
 # a topic names where its long form lives, and a vault note is found without being read
@@ -532,44 +462,20 @@ def test_a_topic_source_that_is_not_a_relative_line_is_refused(cur, source, refu
     assert topics.get_topic(cur, "difficulty") is None
 
 
-def test_memory_admit_opens_a_topic_with_its_source_and_memory_list_follows_it(
-    mcp, dsn, vault_root
-):
+def test_memory_list_follows_a_topic_to_its_source(mcp, dsn, vault_root):
     from mashu import db
 
     name = f"sourced {uuid4().hex[:8]}"
-    request = {
-        "request_id": str(uuid4()),
-        "instruction": "remember this for difficulty work",
-        "content": f"read the difficulty note before changing levers {uuid4().hex}",
-        "delivery": "topic",
-        "topic": name,
-        "topic_trigger": "Before changing difficulty",
-        "topic_source": f"{NOTE}#Levers",
-    }
-    assert mcp("memory_admit", **request)["ok"] is True
+    with db.transaction(dsn) as cur:
+        subject = topics.create_topic(
+            cur,
+            name=name,
+            trigger="Before changing difficulty",
+            source=f"{NOTE}#Levers",
+            actor="user",
+        )
+        filed(cur, subject, f"read the difficulty note before changing levers {uuid4().hex}")
 
     read = mcp("memory_list", topic=name)["topic"]
     assert read["source"] == f"{NOTE}#Levers"
     assert (read["source_path"], read["source_exists"]) == (str(vault_root / NOTE), True)
-    with db.transaction(dsn) as cur:
-        cur.execute(
-            "SELECT detail FROM event_log WHERE event_type = 'topic_created' "
-            "AND detail ->> 'name' = %s",
-            (name,),
-        )
-        assert cur.fetchone()["detail"]["source"] == f"{NOTE}#Levers"
-
-    other = mcp(
-        "memory_admit",
-        **{
-            **request,
-            "request_id": str(uuid4()),
-            "content": f"another rule {uuid4().hex}",
-            "topic_trigger": None,
-            "topic_source": "Projects/Other.md",
-        },
-    )
-    assert other["ok"] is False and "omit topic_source" in other["error"]
-    lone = mcp("memory_admit", **{**request, "topic": None, "topic_trigger": None})
-    assert lone["ok"] is False and "topic_source" in lone["error"]
