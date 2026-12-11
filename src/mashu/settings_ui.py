@@ -810,10 +810,9 @@ def _limits_page(dsn: str | None) -> None:
 
 
 _APPROVAL_TEXT = """\
-  While this is off, a rule an agent adds or replaces waits in the review queue
-  and takes effect only when you admit it. While it is on, the agent applies it
-  at once, quoting your words. Retiring, restoring, and moving a rule are applied
-  by the agent either way. Which models to trust with this is your call."""
+  On: an agent's quote of you adds or replaces a rule at once.
+  Off: those rules wait in the review queue until you admit them.
+  Retiring, restoring, and moving a rule take effect at once either way."""
 
 
 def _approval_page(dsn: str | None) -> None:
