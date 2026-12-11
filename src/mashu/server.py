@@ -23,6 +23,7 @@ from mashu import (
     capacity,
     db,
     events,
+    knowledge,
     memories,
     memory_changes,
     nominations,
@@ -504,7 +505,8 @@ def build_server(**options: Any) -> Any:
         session. With `topic`, read the rules before starting the work its trigger names;
         bootstrap lists topics but never their rules. A topic's `source` names where its
         long form lives, from the vault or a repository root; when it is a vault note,
-        `source_path` and `source_exists` say where and whether it is there.
+        `source_path` and `source_exists` say where and whether it is there, and
+        knowledge_read returns its text.
         """
         if (project is None) == (topic is None):
             return _failure(MashuError("pass exactly one of project or topic"))
@@ -522,6 +524,32 @@ def build_server(**options: Any) -> Any:
                 return _plain({"ok": True, "project": row["name"], "memories": found})
         except MashuError as error:
             return _failure(error)
+
+    @server.tool()
+    def knowledge_read(locator: str) -> dict[str, Any]:
+        """Read a note from the user's knowledge store, such as a topic's `source`.
+
+        `locator` is a path from the store's root, with `.md` optional and an optional
+        `#heading` that cuts the note to that section. Read the source before redoing a
+        design it records or proposing an option it may already have rejected.
+        """
+        try:
+            note = knowledge.read(locator)
+        except MashuError as error:
+            return _failure(error)
+        return {"ok": True, "locator": note.locator, "text": note.text, "truncated": note.truncated}
+
+    @server.tool()
+    def knowledge_search(query: str, limit: int = 10) -> dict[str, Any]:
+        """Find notes in the user's knowledge store whose path or text contains `query`.
+
+        Returns locators for knowledge_read, at most 20.
+        """
+        try:
+            found = knowledge.search(query, limit)
+        except MashuError as error:
+            return _failure(error)
+        return {"ok": True, "locators": found}
 
     body_contract = _body_contract(limits)
 
