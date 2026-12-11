@@ -311,6 +311,15 @@ def _nominate(
     return result
 
 
+#: SQL true for a nomination `n` waiting in the queue. A replace proposal's successor is
+#: decided with the proposal, so it is not one: admitting it alone would leave the old rule
+#: and its successor both in force.
+QUEUED = """n.status = 'pending' AND NOT EXISTS (
+    SELECT 1 FROM memory_change c
+    WHERE c.successor_nomination_id = n.nomination_id AND c.status = 'pending'
+)"""
+
+
 def pending_nominations(
     cur: psycopg.Cursor, *, include_deferred: bool = True
 ) -> list[dict[str, Any]]:
@@ -319,7 +328,7 @@ def pending_nominations(
         f"""
         SELECT n.*, s.name AS project_name
         FROM nomination n LEFT JOIN project s ON s.project_id = n.project_id
-        WHERE n.status = 'pending'
+        WHERE {QUEUED}
         {"" if include_deferred else "AND n.deferred_at IS NULL"}
         ORDER BY n.created_at, n.nomination_id
         """
@@ -334,7 +343,7 @@ def pending_nominations(
 def deferred_count(cur: psycopg.Cursor) -> int:
     """How many pending candidates the sitting is holding back."""
     cur.execute(
-        "SELECT count(*) AS n FROM nomination WHERE status = 'pending' AND deferred_at IS NOT NULL"
+        f"SELECT count(*) AS n FROM nomination n WHERE {QUEUED} AND deferred_at IS NOT NULL"
     )
     return cur.fetchone()["n"]
 

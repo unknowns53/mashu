@@ -11,11 +11,11 @@ from conftest import apply_change, propose_change, remember, retire
 from mashu import (
     db,
     memories,
+    memory_actions,
     memory_changes,
     nominations,
     projects,
     server,
-    settings,
     topics,
 )
 from mashu.errors import MalformedRequestError, MashuError, RefusedError, RetiredConflictError
@@ -682,13 +682,27 @@ def test_an_instructed_replace_waits_for_review_while_agent_approval_is_off(mcp,
     }
     refused = mcp("memory_change_apply", request_id=str(uuid4()), **call)
     assert refused["ok"] is False and "agent approval is off" in refused["error"]
+    resent = mcp(
+        "memory_change_instructed",
+        memory_id=str(memory["memory_id"]),
+        operation="replace",
+        content=SUCCESSOR,
+        instruction="Replace the manifest rule",
+        conversation_ref="conversation:turn-4",
+        request_id=str(uuid4()),
+    )
+    assert resent["change_id"] == replaced["change_id"]
 
     with db.transaction(dsn) as cur:
-        settings.set_switch(cur, "agent_approval", True, actor="user")
-    applied = mcp("memory_change_apply", request_id=str(uuid4()), **call)
-    assert applied["ok"] is True, applied
-    with db.transaction(dsn) as cur:
+        assert cur.execute("SELECT count(*) AS n FROM memory_change").fetchone()["n"] == 1
+        # The successor is decided with the proposal, not offered again on its own.
+        assert nominations.pending_nominations(cur) == []
+        memory_actions.apply_change(
+            cur, change["change_id"], version=change["version"], conflict_ids=[], actor="user"
+        )
         assert memories.get_memory(cur, memory["memory_id"])["status"] == "retired"
+        cur.execute("SELECT content FROM memory WHERE status = 'active'")
+        assert [row["content"] for row in cur.fetchall()] == [SUCCESSOR]
 
 
 def test_an_evidence_reference_keeps_the_home_directory_from_tilde(cur, monkeypatch, tmp_path):

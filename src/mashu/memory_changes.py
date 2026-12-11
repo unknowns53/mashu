@@ -1187,6 +1187,21 @@ def change_instructed(
     if operation == "retire":
         proposal = {"retirement_kind": "withdrawn", "retire_reason": retire_reason}
     elif operation == "replace":
+        if queue_replace:
+            # A queued replace has no applied request to replay, so a resend finds the
+            # proposal it left by its target and successor body instead of filing another.
+            cur.execute(
+                """
+                SELECT c.change_id FROM memory_change c
+                JOIN nomination n ON n.nomination_id = c.successor_nomination_id
+                WHERE c.target_memory_id = %s AND c.operation = 'replace'
+                  AND c.status = 'pending' AND n.content = %s
+                """,
+                (memory_id, content),
+            )
+            waiting = cur.fetchone()
+            if waiting is not None:
+                return _queued_replace(waiting["change_id"])
         successor = nominations.nominate_user_explicit(
             cur,
             content=content,
@@ -1233,12 +1248,7 @@ def change_instructed(
         **proposal,
     )
     if operation == "replace" and queue_replace:
-        return {
-            "applied": False,
-            "queued": True,
-            "change_id": change["change_id"],
-            "note": QUEUED_REPLACE,
-        }
+        return _queued_replace(change["change_id"])
     result = apply(
         cur,
         change["change_id"],
@@ -1249,6 +1259,10 @@ def change_instructed(
         call={"instructed": request},
     )
     return {**result, "change_id": change["change_id"]}
+
+
+def _queued_replace(change_id: UUID) -> dict[str, Any]:
+    return {"applied": False, "queued": True, "change_id": change_id, "note": QUEUED_REPLACE}
 
 
 #: What an agent is told after a replace was left for review, so it does not report it done.

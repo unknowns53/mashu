@@ -13,6 +13,7 @@ from mashu import (
     capacity,
     memories,
     migrate,
+    nominations,
     projects,
     routing,
     settings,
@@ -287,7 +288,7 @@ def status_snapshot(cur: psycopg.Cursor) -> StatusSnapshot:
     cur.execute(
         "SELECT count(*) FILTER (WHERE deferred_at IS NULL) AS ready, "
         "count(*) FILTER (WHERE deferred_at IS NOT NULL) AS deferred "
-        "FROM nomination WHERE status = 'pending'"
+        f"FROM nomination n WHERE {nominations.QUEUED}"
     )
     pending = cur.fetchone()
     cur.execute("SELECT count(*) AS n FROM ledger WHERE created_at >= now() - interval '30 days'")
@@ -347,10 +348,10 @@ def status_snapshot(cur: psycopg.Cursor) -> StatusSnapshot:
 def dashboard_counts(cur: psycopg.Cursor) -> dict[str, int]:
     """The counts the home screens summarise the store with."""
     cur.execute(
-        """
+        f"""
         SELECT count(*) FILTER (WHERE deferred_at IS NULL) AS ready,
                count(*) FILTER (WHERE deferred_at IS NOT NULL) AS deferred
-        FROM nomination WHERE status = 'pending'
+        FROM nomination n WHERE {nominations.QUEUED}
         """
     )
     review = cur.fetchone()

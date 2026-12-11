@@ -11,6 +11,7 @@ from mashu import (
     events,
     memories,
     migrate,
+    nominations,
     settings,
     tasks,
     temporary,
@@ -142,7 +143,7 @@ def session_bootstrap(
     states = active_states(cur, project_id)
     contexts = temporary.active_temporary(cur, project_id=project_id)
 
-    cur.execute("SELECT count(*) AS n FROM nomination WHERE status = 'pending'")
+    cur.execute(f"SELECT count(*) AS n FROM nomination n WHERE {nominations.QUEUED}")
     pending = cur.fetchone()["n"]
 
     # Where the schema stands, delivered rather than looked up.
