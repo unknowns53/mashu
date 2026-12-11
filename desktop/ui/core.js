@@ -224,8 +224,28 @@ function matches(query, ...values) {
 // ---------------------------------------------------------------- the store
 
 /** The result, or an Error whose `reply` carries the refusal's details (conflicts, candidates…). */
+/** How long a request may take before the page says it is still loading. */
+const LOADING_DELAY_MS = 300;
+
+/**
+ * Mark the page as loading while any request is slower than LOADING_DELAY_MS. A store across
+ * the network can leave the panes empty or stale for seconds, which otherwise reads as broken.
+ */
+async function whileLoading(pending) {
+  const page = $("page");
+  app.loading = (app.loading || 0) + 1;
+  const timer = setTimeout(() => page.setAttribute("data-loading", t("common.loading")), LOADING_DELAY_MS);
+  try {
+    return await pending;
+  } finally {
+    clearTimeout(timer);
+    app.loading -= 1;
+    if (!app.loading) page.removeAttribute("data-loading");
+  }
+}
+
 async function call(op, args = {}) {
-  const reply = await invoke("backend", { op, args });
+  const reply = await whileLoading(invoke("backend", { op, args }));
   if (!reply.ok) {
     const error = new Error(reply.error || "refused");
     error.reply = reply;
