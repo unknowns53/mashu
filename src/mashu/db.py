@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 DEFAULT_DSN = "dbname=mashu"
@@ -83,13 +84,18 @@ class KeptConnection:
                 conn.close()
                 conn = None
         if conn is None:
-            conn = psycopg.connect(target, row_factory=dict_row, autocommit=True)
             # Reads then run as single statements PostgreSQL refuses to write in, with no BEGIN
             # and COMMIT of their own: two round trips each against a distant store. A write
-            # opens its transaction as READ WRITE.
-            conn.execute("SET default_transaction_read_only = on")
+            # opens its transaction as READ WRITE. Set at startup, it costs no round trip.
+            given = conninfo_to_dict(target).get("options") or ""
+            conn = psycopg.connect(
+                target,
+                row_factory=dict_row,
+                autocommit=True,
+                options=f"{given} -c default_transaction_read_only=on".strip(),
+            )
             self._conn, self._target = conn, target
-            _kept_tables[conn] = set()
+            _kept_tables[conn] = _store_tables.setdefault(target, set())
         return conn
 
     @contextmanager
@@ -115,9 +121,11 @@ class KeptConnection:
                 self._conn = None
 
 
-#: Tables each kept connection has seen present. A table is not dropped from a store in use,
-#: so a kept connection asks once; any other connection asks every time, as tests drop
-#: tables to stand in for a store whose migration is pending.
+#: Tables seen present in each store by kept connections. A table is not dropped from a store
+#: in use, so kept connections to it ask once, and a connection opened again after the store
+#: dropped the last one does not ask again. Any other connection asks every time, as tests
+#: drop tables to stand in for a store whose migration is pending.
+_store_tables: dict[str, set[str]] = {}
 _kept_tables: weakref.WeakKeyDictionary[psycopg.Connection, set[str]] = weakref.WeakKeyDictionary()
 
 
