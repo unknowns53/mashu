@@ -178,11 +178,64 @@ class LocalVault:
         return hits
 
 
-class DriveFolder:
-    """A Google Drive folder, read as the service account the server runs as.
+#: The user's own Drive, reached with a refresh token they granted once with `admin drive-auth`.
+CLIENT_ID_ENV_VAR = "MASHU_DRIVE_CLIENT_ID"
+CLIENT_SECRET_ENV_VAR = "MASHU_DRIVE_CLIENT_SECRET"
+REFRESH_TOKEN_ENV_VAR = "MASHU_DRIVE_REFRESH_TOKEN"
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+# drive.file would see only files this app made, not the vault already there, and
+# drive.readonly cannot write, so the full scope is the narrowest that reads and writes the vault.
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 
-    The account sees only what the user shared with it, so sharing the one folder is what
-    bounds the reach; paths are still walked down from that folder so a locator cannot leave it.
+
+@dataclass(frozen=True)
+class UserCredentials:
+    client_id: str
+    client_secret: str
+    refresh_token: str
+
+    @classmethod
+    def from_environment(cls) -> UserCredentials | None:
+        values = [
+            os.environ.get(name, "").strip()
+            for name in (CLIENT_ID_ENV_VAR, CLIENT_SECRET_ENV_VAR, REFRESH_TOKEN_ENV_VAR)
+        ]
+        if not any(values):
+            return None
+        if not all(values):
+            raise MashuError(
+                f"set all of {CLIENT_ID_ENV_VAR}, {CLIENT_SECRET_ENV_VAR} and "
+                f"{REFRESH_TOKEN_ENV_VAR} to reach Drive as the user, or none of them"
+            )
+        return cls(*values)
+
+
+def exchange(fields: dict[str, str]) -> dict:
+    """Post to Google's token endpoint; the reply is kept out of every error message."""
+    body = urllib.parse.urlencode(fields).encode()
+    request = urllib.request.Request(GOOGLE_TOKEN, data=body, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return json.load(reply)
+    except urllib.error.HTTPError as error:
+        reason = json.loads(error.read() or b"{}").get("error", error.code)
+        hint = (
+            "; the grant was revoked or has expired, so run 'mashu admin drive-auth' again"
+            if reason == "invalid_grant"
+            else ""
+        )
+        raise MashuError(f"Google refused the Drive sign-in ({reason}){hint}") from error
+    except urllib.error.URLError as error:
+        raise MashuError(f"Google could not be reached ({error.reason})") from error
+
+
+class DriveFolder:
+    """A Google Drive folder, read as the user when their grant is configured, else as the
+    service account the server runs as.
+
+    Paths are walked down from the folder, and search drops what lies outside it, so a locator
+    cannot leave the folder whichever account reaches it.
     """
 
     name = "drive"
@@ -195,11 +248,21 @@ class DriveFolder:
     )
     FOLDER = "application/vnd.google-apps.folder"
 
-    def __init__(self, folder_id: str):
+    def __init__(self, folder_id: str, user: UserCredentials | None = None):
         self.folder_id = folder_id
+        self.user = user
         self._token: str | None = None
 
     def _bearer(self) -> str:
+        if self._token is None and self.user is not None:
+            self._token = exchange(
+                {
+                    "grant_type": "refresh_token",
+                    "client_id": self.user.client_id,
+                    "client_secret": self.user.client_secret,
+                    "refresh_token": self.user.refresh_token,
+                }
+            )["access_token"]
         if self._token is None:
             request = urllib.request.Request(self.TOKEN, headers={"Metadata-Flavor": "Google"})
             try:
@@ -241,11 +304,14 @@ class DriveFolder:
                 if hidden_ok and error.code in (403, 404):
                     return None
                 detail = error.read().decode("utf-8", "replace")
+                if "storageQuotaExceeded" in detail and self.user is not None:
+                    full = "Drive refused the write: the Drive is out of storage"
+                    raise MashuError(full) from error
                 if "storageQuotaExceeded" in detail:
                     raise MashuError(
                         "Drive refused a new file: a service account has no storage of its own, "
-                        "so it can create notes only in a shared drive, though it can still "
-                        "update notes that are already there"
+                        "so it can create notes only in a shared drive; set the user's grant "
+                        f"({REFRESH_TOKEN_ENV_VAR}) to create them in the user's own Drive"
                     ) from error
                 if error.code == 403 and method != "GET":
                     raise MashuError(
@@ -399,7 +465,8 @@ class DriveFolder:
         )
         names: dict[str, tuple[str, list[str]]] = {}
         hits: list[str] = []
-        for file in self._list(q, "id,name,parents", limit=100):
+        # The user's own account sees their whole Drive, so more is listed for the folder's share.
+        for file in self._list(q, "id,name,parents", limit=1000):
             path = self._path(file, names)
             if path is not None:
                 hits.append(path)
@@ -412,7 +479,7 @@ def store() -> Store | None:
     """The configured store: the Drive folder when one is named, else the local vault."""
     folder = os.environ.get("MASHU_DRIVE_FOLDER_ID", "").strip()
     if folder:
-        return DriveFolder(folder)
+        return DriveFolder(folder, UserCredentials.from_environment())
     root = config.vault_root()
     return LocalVault(root) if root is not None else None
 

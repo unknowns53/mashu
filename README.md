@@ -196,7 +196,9 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 
 1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
 2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
-3. ナレッジをドライブから読ませるときは、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを共有する。読ませるだけなら閲覧者、`knowledge_write` で書かせるなら編集者にする。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵のファイルは作らない
+3. ナレッジをドライブに置くときは、プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、vault のフォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。ドライブに入るアカウントは次のどちらかで、鍵のファイルはどちらも作らない
+   - **User 自身のアカウント**（新しいノートも作れる）。Google Cloud コンソールで OAuth 同意画面を作って公開ステータスを「本番環境」にし（「テスト」のままだと refresh token が 7 日で切れる。確認を受けていないアプリの警告は、自分のアカウントなので先へ進んでよい）、OAuth クライアント ID を種類「デスクトップ アプリ」で作る。手元で `MASHU_DRIVE_CLIENT_ID` と `MASHU_DRIVE_CLIENT_SECRET` を環境変数に置いて `mashu admin drive-auth | gcloud secrets create mashu-drive-refresh-token --data-file=-` を実行し、開いたページで承認する。refresh token は標準出力にだけ出るので、画面にもファイルにも残らない。クライアントのシークレットも `printf %s "$MASHU_DRIVE_CLIENT_SECRET" | gcloud secrets create mashu-drive-client-secret --data-file=-` で Secret Manager に置き、Cloud Run のサービスアカウントに二つの secret の `roles/secretmanager.secretAccessor` を付け、`gcloud run services update mashu --region <リージョン> --set-env-vars MASHU_DRIVE_CLIENT_ID=<クライアント ID> --set-secrets MASHU_DRIVE_CLIENT_SECRET=mashu-drive-client-secret:latest,MASHU_DRIVE_REFRESH_TOKEN=mashu-drive-refresh-token:latest` で渡す
+   - **Cloud Run のサービスアカウント**（既にあるノートの読み書きだけ）。サービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを共有する。読ませるだけなら閲覧者、`knowledge_write` で書かせるなら編集者にする
 4. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
 5. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むので、登録し直さなくてよい。それ以外の値を設定している登録は、そちらが優先される
 6. 別のマシンが自分の DB を持っていたら、そのマシンで `mashu admin merge-from 'dbname=mashu host=localhost'` を実行して写す件数を確かめ、`--apply` を付けて共有 DB へ写す。写す先は前の手順のファイルで決まる。`--dsn` で渡すと接続文字列がパスワードごとプロセスの一覧に出るので、使わない
@@ -424,11 +426,11 @@ vault の場所は環境変数 `MASHU_VAULT_ROOT` だけが持ち、DB には保
 | 置き場 | 選ぶ設定 | 読み書きの仕方 |
 |---|---|---|
 | 手元の vault | `MASHU_VAULT_ROOT` | そのフォルダの中のファイルを読み書きする。書き換えた前の本文は `.mashu-history/` に残す |
-| Google ドライブのフォルダ | `MASHU_DRIVE_FOLDER_ID` | サーバーに付いたサービスアカウントで、そのフォルダの下だけを読み書きする。書き換えた前の版はドライブの版の履歴に残し、期限で消えないよう保持の印を付ける。Cloud Run のように、メタデータサーバーから token を取れる所でだけ動く |
+| Google ドライブのフォルダ | `MASHU_DRIVE_FOLDER_ID` | User 自身のアカウント（`MASHU_DRIVE_REFRESH_TOKEN` などを設定したとき）か、サーバーに付いたサービスアカウントで、そのフォルダの下だけを読み書きする。書き換えた前の版はドライブの版の履歴に残し、期限で消えないよう保持の印を付ける。Cloud Run のように、メタデータサーバーから token を取れる所でだけ動く |
 
 両方が設定されていれば、ドライブを読む。ドライブに同期した vault は、vault のルートに当たるフォルダの ID を渡せば、手元と同じ source で読める。サービスアカウントが見えるのは User が共有したフォルダだけなので、共有するフォルダが読める範囲を決める。
 
-書き込みは承認を待たず、後から戻せる形で残す。`knowledge_read` はノート全体を返したときだけ版（`version`）を返し、書き換えにはその版を渡す。Obsidian の同期などで読んだ後に変わっていれば、書き換えは断られる。節だけの読み出しや、長さで切った読み出しには版が無いので、それを全体として書き戻すことはない。書き込みごとに、相対パス、新しい版、前の版、前の本文を残した場所を event_log に `knowledge_written` として記録する。本文そのものは DB に写さない。ドライブでは、サービスアカウントが自分の保存容量を持たないため、新しいノートは共有ドライブの中にしか作れない。マイドライブのフォルダでは、既にあるノートの書き換えだけができる。削除の tool は無い。
+書き込みは承認を待たず、後から戻せる形で残す。`knowledge_read` はノート全体を返したときだけ版（`version`）を返し、書き換えにはその版を渡す。Obsidian の同期などで読んだ後に変わっていれば、書き換えは断られる。節だけの読み出しや、長さで切った読み出しには版が無いので、それを全体として書き戻すことはない。書き込みごとに、相対パス、新しい版、前の版、前の本文を残した場所を event_log に `knowledge_written` として記録する。本文そのものは DB に写さない。サービスアカウントは自分の保存容量を持たないため、サービスアカウントで入るときは、新しいノートを共有ドライブの中にしか作れず、マイドライブのフォルダでは既にあるノートの書き換えだけができる。User 自身のアカウントで入れば、マイドライブにも作れる。そのときの scope はドライブ全体（`drive`）である。`drive.file` はこのアプリが作ったファイルしか見えず、既にある vault を読めない。`drive.readonly` は書けない。どちらのアカウントでも、パスはフォルダから辿り、検索はフォルダの外の結果を捨てるので、tool が触れるのはそのフォルダの下だけである。削除の tool は無い。
 
 ## Project と Task
 
@@ -528,6 +530,7 @@ User が配信先の変更を指示した      → memory_redeliver
 | `mashu desktop-backend` | デスクトップアプリが子プロセスとして起動する |
 | `mashu admin migrate` | 未適用の migration を実行する |
 | `mashu admin merge-from SOURCE` | 別のマシンの DB の記録を、id と履歴を保ったまま今の DB へ写す。同じ名前の Project と topic は一つにまとめる。`--apply` を付けるまでは件数を表示するだけ |
+| `mashu admin drive-auth` | ドライブに User 自身のアカウントで入るための承認のページを開き、得た refresh token だけを標準出力に出す |
 
 ## 環境変数
 
@@ -538,6 +541,7 @@ User が配信先の変更を指示した      → memory_redeliver
 | `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
 | `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](#リモートから接続する)を参照 |
 | `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決と、`knowledge_read` と `knowledge_write` の読み書きする先に使用 |
+| `MASHU_DRIVE_CLIENT_ID`、`MASHU_DRIVE_CLIENT_SECRET`、`MASHU_DRIVE_REFRESH_TOKEN` | ドライブに User 自身のアカウントで入るための OAuth クライアントと、`mashu admin drive-auth` で得た refresh token。三つとも設定するか、どれも設定しない。シークレットと refresh token は Secret Manager から渡す |
 | `MASHU_DRIVE_FOLDER_ID` | `knowledge_read` と `knowledge_write` が読み書きする Google ドライブのフォルダの ID。設定すると `MASHU_VAULT_ROOT` より優先する |
 | `MASHU_BANNED_PATTERNS` | 書き込みを拒否する禁止パターンのファイルの場所。検査の仕組みは [docs/memory.md](docs/memory.md) に記載 |
 | `MASHU_GUARD_ACTIONS` | PreToolUse hook が action を判定する規則のファイルの場所。既定は `.mashu-guard-actions` |

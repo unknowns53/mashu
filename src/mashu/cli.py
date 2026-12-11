@@ -1671,6 +1671,94 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_drive_auth(args: argparse.Namespace) -> int:
+    import base64
+    import hashlib
+    import http.server
+    import secrets
+    import time
+    import urllib.parse
+    import webbrowser
+
+    from mashu import knowledge
+
+    client_id = os.environ.get(knowledge.CLIENT_ID_ENV_VAR, "").strip()
+    client_secret = os.environ.get(knowledge.CLIENT_SECRET_ENV_VAR, "").strip()
+    if not client_id or not client_secret:
+        # Taken from the environment, since an argument would show in the process list.
+        raise MashuError(
+            f"set {knowledge.CLIENT_ID_ENV_VAR} and {knowledge.CLIENT_SECRET_ENV_VAR} "
+            "to the OAuth client's id and secret first"
+        )
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    state = secrets.token_urlsafe(16)
+    answer: dict[str, str] = {}
+
+    class Callback(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            if "code" in query or "error" in query:
+                answer.update(query)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Mashu: you can close this tab.\n")
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    listener = http.server.HTTPServer(("127.0.0.1", 0), Callback)
+    listener.timeout = 300
+    redirect = f"http://127.0.0.1:{listener.server_port}/"
+    url = (
+        knowledge.GOOGLE_AUTH
+        + "?"
+        + urllib.parse.urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect,
+                "response_type": "code",
+                "scope": knowledge.DRIVE_SCOPE,
+                # Offline and a fresh consent, so Google returns a refresh token every time.
+                "access_type": "offline",
+                "prompt": "consent",
+                "code_challenge": challenge.decode().rstrip("="),
+                "code_challenge_method": "S256",
+                "state": state,
+            }
+        )
+    )
+    print(f"Open this page and allow Mashu to use Drive:\n{url}", file=sys.stderr)
+    webbrowser.open(url)
+    deadline = time.monotonic() + listener.timeout
+    with listener:
+        # A browser may ask for other paths first, such as its icon, before the redirect lands.
+        while not answer and time.monotonic() < deadline:
+            listener.handle_request()
+    if answer.get("state") != state or "code" not in answer:
+        raise MashuError(f"no grant came back ({answer.get('error', 'the state did not match')})")
+    tokens = knowledge.exchange(
+        {
+            "grant_type": "authorization_code",
+            "code": answer["code"],
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect,
+            "code_verifier": verifier,
+        }
+    )
+    if not tokens.get("refresh_token"):
+        raise MashuError("Google returned no refresh token; run this again")
+    # Only the token goes to stdout, so it can be piped straight into a secret store.
+    print(tokens["refresh_token"])
+    print(
+        f"The refresh token was printed above; store it as {knowledge.REFRESH_TOKEN_ENV_VAR}.",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def cmd_merge_from(args: argparse.Namespace) -> int:
     from mashu import merge
 
@@ -2547,6 +2635,20 @@ def build_parser() -> argparse.ArgumentParser:
     merge_from.add_argument("source", help="the connection string of the store to copy from")
     merge_from.add_argument("--apply", action="store_true", help="write, in one transaction")
     merge_from.set_defaults(func=cmd_merge_from)
+    _command(
+        admin_sub,
+        "drive-auth",
+        "grant the knowledge store access to your own Google Drive",
+        description=(
+            "Open Google's consent page for the OAuth client in MASHU_DRIVE_CLIENT_ID and "
+            "MASHU_DRIVE_CLIENT_SECRET, and print the refresh token it grants, alone on "
+            "stdout, for MASHU_DRIVE_REFRESH_TOKEN."
+        ),
+        examples=(
+            "mashu admin drive-auth | gcloud secrets create mashu-drive-refresh-token "
+            "--data-file=-",
+        ),
+    ).set_defaults(func=cmd_drive_auth)
     return parser
 
 
