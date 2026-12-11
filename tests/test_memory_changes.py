@@ -15,6 +15,7 @@ from mashu import (
     nominations,
     projects,
     server,
+    settings,
     topics,
 )
 from mashu.errors import MalformedRequestError, MashuError, RefusedError, RetiredConflictError
@@ -385,7 +386,7 @@ def test_redeliver_refuses_a_topic_opened_differently_or_a_target_changed_after_
         apply_change(cur, proposal, "Project it")
 
 
-def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn):
+def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn, approving):
     tools = {tool.name: tool for tool in asyncio.run(server.build_server().list_tools())}
     for name in ("memory_admit", "memory_change_apply", "memory_redeliver"):
         assert "approval_kind" not in tools[name].input_schema["properties"], name
@@ -395,6 +396,7 @@ def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn):
             cur, memory, "retire", retirement_kind="withdrawn", retire_reason="now verified"
         )
 
+    admitted = mcp("memory_admit", request_id=str(uuid4()), instruction="do it", content=SUCCESSOR)
     applied = mcp(
         "memory_change_apply",
         change_id=str(proposal["change_id"]),
@@ -403,10 +405,12 @@ def test_mcp_records_a_user_instruction_without_being_told_its_kind(mcp, dsn):
         instruction="do it",
     )
 
-    assert applied["ok"] is True
+    assert admitted["ok"] is True and applied["ok"] is True
     with db.transaction(dsn) as cur:
         change = memory_changes.get(cur, proposal["change_id"])
-    assert change["approval_source"]["kind"] == "user_instruction"
+        cur.execute("SELECT approval_source FROM nomination")
+        nominated = cur.fetchone()["approval_source"]
+    assert change["approval_source"]["kind"] == nominated["kind"] == "user_instruction"
 
 
 def test_memory_redeliver_proposes_and_applies_an_instructed_move_in_one_call(
@@ -648,6 +652,43 @@ def test_memory_change_instructed_takes_the_users_words_in_one_call(mcp, dsn, mo
         assert cur.fetchone()["n"] == 1
     cited = "~/.claude/projects/~-adapter/a.jsonl"
     assert change["evidence"][0]["ref"] == change["approval_source"]["conversation_ref"] == cited
+
+
+def test_an_instructed_replace_waits_for_review_while_agent_approval_is_off(mcp, dsn):
+    with db.transaction(dsn) as cur:
+        memory = remember(cur, RULE)
+    replaced = mcp(
+        "memory_change_instructed",
+        memory_id=str(memory["memory_id"]),
+        operation="replace",
+        content=SUCCESSOR,
+        instruction="Replace the manifest rule",
+        conversation_ref="conversation:turn-4",
+        request_id=str(uuid4()),
+    )
+
+    assert replaced["ok"] is True
+    assert (replaced["applied"], replaced["queued"]) == (False, True)
+    with db.transaction(dsn) as cur:
+        assert memories.get_memory(cur, memory["memory_id"])["status"] == "active"
+        change = memory_changes.get(cur, replaced["change_id"])
+    assert change["status"] == "pending"
+
+    call = {
+        "change_id": str(change["change_id"]),
+        "version": change["version"],
+        "instruction": "Apply it",
+        "conversation_ref": "conversation:turn-5",
+    }
+    refused = mcp("memory_change_apply", request_id=str(uuid4()), **call)
+    assert refused["ok"] is False and "agent approval is off" in refused["error"]
+
+    with db.transaction(dsn) as cur:
+        settings.set_switch(cur, "agent_approval", True, actor="user")
+    applied = mcp("memory_change_apply", request_id=str(uuid4()), **call)
+    assert applied["ok"] is True, applied
+    with db.transaction(dsn) as cur:
+        assert memories.get_memory(cur, memory["memory_id"])["status"] == "retired"
 
 
 def test_an_evidence_reference_keeps_the_home_directory_from_tilde(cur, monkeypatch, tmp_path):

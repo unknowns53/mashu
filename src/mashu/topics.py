@@ -8,7 +8,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import capacity, events, redact, vault
+from mashu import approvals, capacity, events, redact, vault
 from mashu.errors import MashuError, RefusedError
 from mashu.tokens import pushed_cost
 
@@ -195,6 +195,16 @@ def for_filing(
             "omit topic_trigger to file under it"
         )
     return require_topic(cur, name)["topic_id"], None
+
+
+def open_instructed(
+    cur: psycopg.Cursor, topic: dict[str, Any], *, approval: dict[str, Any], actor: str
+) -> UUID:
+    """Open the topic an instructed write files its rule under, keeping whose words opened it."""
+    provenance = approvals.validate(
+        {key: approval.get(key) for key in ("kind", "instruction", "conversation_ref")}
+    )
+    return create_topic(cur, actor=actor, approval_source=provenance, **topic)["topic_id"]
 
 
 def lock_open_topic(cur: psycopg.Cursor, topic_id: UUID) -> dict[str, Any]:

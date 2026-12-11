@@ -3,7 +3,7 @@
 
 const SECTION_GROUPS = [
   ["inspect", ["health", "bootstrap", "ledger", "missed"]],
-  ["manage", ["routes", "limits", "schema", "version", "general"]],
+  ["manage", ["routes", "limits", "approval", "schema", "version", "general"]],
 ];
 
 const settings = {
@@ -656,6 +656,29 @@ async function versionSection() {
   ];
 }
 
+async function approvalSection() {
+  const { agent_approval: on } = await call("approval.get");
+  return [
+    h("h1", { class: "title", text: t("settings.approval") }),
+    h(
+      "label",
+      { class: "check" },
+      h("input", {
+        type: "checkbox",
+        checked: on,
+        on: {
+          change: (event) => {
+            const wanted = event.target.checked;
+            act(() => call("approval.set", { agent_approval: wanted }), t(wanted ? "approval.turned_on" : "approval.turned_off"));
+          },
+        },
+      }),
+      t("approval.agent")
+    ),
+    h("div", { class: "callout" }, h("p", { text: t("approval.agent_hint") })),
+  ];
+}
+
 async function generalSection() {
   const enabled = await invoke("plugin:autostart|is_enabled");
   return [
@@ -716,6 +739,7 @@ const SECTION_VIEWS = {
   bootstrap: bootstrapSection,
   routes: routesSection,
   limits: limitsSection,
+  approval: approvalSection,
   version: versionSection,
   general: generalSection,
   schema: schemaSection,

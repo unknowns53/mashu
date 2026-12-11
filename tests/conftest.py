@@ -12,7 +12,17 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from mashu import db, memories, memory_changes, nominations, projects, screen, server, tasks
+from mashu import (
+    db,
+    memories,
+    memory_changes,
+    nominations,
+    projects,
+    screen,
+    server,
+    settings,
+    tasks,
+)
 from mashu.migrate import migrate, migration_files
 
 TEST_DB = os.environ.get("MASHU_TEST_DB", "mashu_test")
@@ -76,6 +86,13 @@ def own_database() -> str:
 def dsn(own_database: str) -> str:
     """A committed database of the test's own, empty but for the migrations."""
     return emptied(own_database)
+
+
+@pytest.fixture
+def approving(dsn: str) -> None:
+    """Agent approval turned on, so an agent's quote admits and replaces at once."""
+    with db.transaction(dsn) as cur:
+        settings.set_switch(cur, "agent_approval", True, actor="user")
 
 
 @pytest.fixture

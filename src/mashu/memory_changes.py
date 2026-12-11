@@ -1138,8 +1138,11 @@ def change_instructed(
     content: str | None = None,
     why: str | None = None,
     restore_reason: str | None = None,
+    queue_replace: bool = False,
 ) -> dict[str, Any]:
     """Propose and apply one instructed retire, replace, or restore in a single transaction.
+
+    With `queue_replace` a replace is only proposed: the user applies it in review.
 
     The target is read here, a replacement's successor is nominated here, and the quoted
     instruction with its conversation reference becomes the evidence, so the change leaves
@@ -1229,6 +1232,13 @@ def change_instructed(
         actor=actor,
         **proposal,
     )
+    if operation == "replace" and queue_replace:
+        return {
+            "applied": False,
+            "queued": True,
+            "change_id": change["change_id"],
+            "note": QUEUED_REPLACE,
+        }
     result = apply(
         cur,
         change["change_id"],
@@ -1239,6 +1249,14 @@ def change_instructed(
         call={"instructed": request},
     )
     return {**result, "change_id": change["change_id"]}
+
+
+#: What an agent is told after a replace was left for review, so it does not report it done.
+QUEUED_REPLACE = (
+    "not applied: agent approval is off in Mashu's settings, so the replace waits in the "
+    "user's review queue and the old rule stays in force until they apply it. Tell the user "
+    "it waits for their review; do not say it was replaced."
+)
 
 
 def decide(
