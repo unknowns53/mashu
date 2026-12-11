@@ -632,47 +632,98 @@ def _insert_artifact(
     return row
 
 
+def _by_task(
+    cur: psycopg.Cursor, sql: str, task_ids: list[UUID]
+) -> dict[UUID, list[dict[str, Any]]]:
+    """Rows of one history kind for several tasks, grouped by task in the query's order.
+
+    `sql` selects the owning task as `_task` and filters on `ANY(%(tasks)s)`, so a list of
+    tasks costs one round trip to the store instead of one per task.
+    """
+    grouped: dict[UUID, list[dict[str, Any]]] = {task_id: [] for task_id in task_ids}
+    if not task_ids:
+        return grouped
+    cur.execute(sql, {"tasks": list(task_ids)})
+    for row in cur.fetchall():
+        grouped[row.pop("_task")].append(row)
+    return grouped
+
+
+_ATTEMPTS = """
+    SELECT task_id AS _task, * FROM attempt
+    WHERE task_id = ANY(%(tasks)s)
+    ORDER BY created_at DESC, attempt_id DESC
+"""
+
+_RULINGS = """
+    SELECT r.task_id AS _task,
+           r.ruling_id, r.ruling, r.user_instruction, r.created_at, r.created_by,
+           w.user_instruction AS withdrawn_because, w.created_at AS withdrawn_at,
+           st.settled_in, st.note AS settled_note, st.created_at AS settled_at,
+           sp.ruling_id AS superseded_by, sp.created_at AS superseded_at,
+           ARRAY(
+               SELECT s.supersedes_id FROM ruling_supersession s
+               WHERE s.ruling_id = r.ruling_id ORDER BY s.supersedes_id
+           ) AS supersedes_ids,
+           CASE
+               WHEN w.ruling_id IS NOT NULL THEN 'withdrawn'
+               WHEN st.ruling_id IS NOT NULL THEN 'settled'
+               WHEN sp.supersedes_id IS NOT NULL THEN 'superseded'
+               ELSE 'in_force'
+           END AS status
+    FROM ruling r
+    LEFT JOIN ruling_withdrawal w ON w.ruling_id = r.ruling_id
+    LEFT JOIN ruling_settlement st ON st.ruling_id = r.ruling_id
+    LEFT JOIN ruling_supersession sp ON sp.supersedes_id = r.ruling_id
+    WHERE r.task_id = ANY(%(tasks)s)
+    ORDER BY r.created_at DESC, r.ruling_id DESC
+"""
+
+_DECISIONS = """
+    SELECT d.task_id AS _task, d.*,
+           ARRAY(
+               SELECT s.supersedes_id FROM decision_supersession s
+               WHERE s.decision_id = d.decision_id ORDER BY s.supersedes_id
+           ) AS supersedes_ids
+    FROM decision d
+    WHERE d.task_id = ANY(%(tasks)s)
+    ORDER BY d.created_at DESC, d.decision_id DESC
+"""
+
+_ARTIFACTS = """
+    SELECT task_id AS _task, * FROM artifact_reference
+    WHERE task_id = ANY(%(tasks)s)
+    ORDER BY created_at DESC, reference_id DESC
+"""
+
+_CHECKPOINTS = """
+    SELECT task_id AS _task, * FROM task_checkpoint
+    WHERE task_id = ANY(%(tasks)s)
+    ORDER BY created_at DESC, checkpoint_id DESC
+"""
+
+
 def attempt_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     """Return a task's attempts newest first, without reshaping the rows."""
-    cur.execute(
-        """
-        SELECT * FROM attempt
-        WHERE task_id = %s
-        ORDER BY created_at DESC, attempt_id DESC
-        """,
-        (task_id,),
-    )
-    return cur.fetchall()
+    return _by_task(cur, _ATTEMPTS, [task_id])[task_id]
 
 
 def ruling_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     """A task's rulings newest first, with withdrawal, settlement, and supersession metadata."""
-    cur.execute(
-        """
-        SELECT r.ruling_id, r.ruling, r.user_instruction, r.created_at, r.created_by,
-               w.user_instruction AS withdrawn_because, w.created_at AS withdrawn_at,
-               st.settled_in, st.note AS settled_note, st.created_at AS settled_at,
-               sp.ruling_id AS superseded_by, sp.created_at AS superseded_at,
-               ARRAY(
-                   SELECT s.supersedes_id FROM ruling_supersession s
-                   WHERE s.ruling_id = r.ruling_id ORDER BY s.supersedes_id
-               ) AS supersedes_ids,
-               CASE
-                   WHEN w.ruling_id IS NOT NULL THEN 'withdrawn'
-                   WHEN st.ruling_id IS NOT NULL THEN 'settled'
-                   WHEN sp.supersedes_id IS NOT NULL THEN 'superseded'
-                   ELSE 'in_force'
-               END AS status
-        FROM ruling r
-        LEFT JOIN ruling_withdrawal w ON w.ruling_id = r.ruling_id
-        LEFT JOIN ruling_settlement st ON st.ruling_id = r.ruling_id
-        LEFT JOIN ruling_supersession sp ON sp.supersedes_id = r.ruling_id
-        WHERE r.task_id = %s
-        ORDER BY r.created_at DESC, r.ruling_id DESC
-        """,
-        (task_id,),
-    )
-    return cur.fetchall()
+    return _by_task(cur, _RULINGS, [task_id])[task_id]
+
+
+def _in_force(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "ruling_id": row["ruling_id"],
+            "on": row["created_at"].date(),
+            "ruling": row["ruling"],
+            "user_said": row["user_instruction"],
+        }
+        for row in rows
+        if row["status"] == "in_force"
+    ]
 
 
 def rulings_in_force(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
@@ -682,16 +733,7 @@ def rulings_in_force(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]
     the words beside each ruling are the one check a reader has that the agent's wording of
     it did not carry more than the user said.
     """
-    return [
-        {
-            "ruling_id": row["ruling_id"],
-            "on": row["created_at"].date(),
-            "ruling": row["ruling"],
-            "user_said": row["user_instruction"],
-        }
-        for row in ruling_list(cur, task_id)
-        if row["status"] == "in_force"
-    ]
+    return _in_force(ruling_list(cur, task_id))
 
 
 def ruling_count(cur: psycopg.Cursor, task_ids: list[UUID]) -> dict[UUID, int]:
@@ -699,59 +741,38 @@ def ruling_count(cur: psycopg.Cursor, task_ids: list[UUID]) -> dict[UUID, int]:
     return _in_force_count(cur, task_ids)
 
 
-def _record_counts(cur: psycopg.Cursor, task_id: UUID) -> dict[str, int]:
+def _record_counts(cur: psycopg.Cursor, task_ids: list[UUID]) -> dict[UUID, dict[str, int]]:
+    counts = {task_id: {"attempts": 0, "decisions": 0} for task_id in task_ids}
+    if not task_ids:
+        return counts
     cur.execute(
         """
-        SELECT (SELECT count(*) FROM attempt WHERE task_id = %(task)s) AS attempts,
-               (SELECT count(*) FROM decision WHERE task_id = %(task)s) AS decisions
+        SELECT task_id, 'attempts' AS kind, count(*) AS n FROM attempt
+        WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
+        UNION ALL
+        SELECT task_id, 'decisions', count(*) FROM decision
+        WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
         """,
-        {"task": task_id},
+        {"tasks": list(task_ids)},
     )
-    return dict(cur.fetchone())
+    for row in cur.fetchall():
+        counts[row["task_id"]][row["kind"]] = row["n"]
+    return counts
 
 
 def decision_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     """Return a task's decisions newest first, each with the decisions it superseded."""
-    cur.execute(
-        """
-        SELECT d.*,
-               ARRAY(
-                   SELECT s.supersedes_id FROM decision_supersession s
-                   WHERE s.decision_id = d.decision_id ORDER BY s.supersedes_id
-               ) AS supersedes_ids
-        FROM decision d
-        WHERE d.task_id = %s
-        ORDER BY d.created_at DESC, d.decision_id DESC
-        """,
-        (task_id,),
-    )
-    return cur.fetchall()
+    return _by_task(cur, _DECISIONS, [task_id])[task_id]
 
 
 def artifact_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     """Return a task's artifact references newest first, without reshaping rows."""
-    cur.execute(
-        """
-        SELECT * FROM artifact_reference
-        WHERE task_id = %s
-        ORDER BY created_at DESC, reference_id DESC
-        """,
-        (task_id,),
-    )
-    return cur.fetchall()
+    return _by_task(cur, _ARTIFACTS, [task_id])[task_id]
 
 
 def checkpoint_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     """Return a task's frozen checkpoints newest first, without reshaping rows."""
-    cur.execute(
-        """
-        SELECT * FROM task_checkpoint
-        WHERE task_id = %s
-        ORDER BY created_at DESC, checkpoint_id DESC
-        """,
-        (task_id,),
-    )
-    return cur.fetchall()
+    return _by_task(cur, _CHECKPOINTS, [task_id])[task_id]
 
 
 def expanded_task(
@@ -769,27 +790,66 @@ def expanded_task(
     Attempts and decisions are a record of what agents wrote before rulings; MCP never pulls
     them, and `past_record` only counts them and names where a person reads them.
     """
-    expanded = {**tasks.task_get(cur, task_id), "rulings": rulings_in_force(cur, task_id)}
-    record = _record_counts(cur, task_id)
-    if any(record.values()):
-        expanded["past_record"] = {
-            **record,
-            "read_with": f"mashu task show {task_id}",
-            "note": "what agents wrote before rulings existed; a record, not rules in force",
+    return expanded_tasks(
+        cur,
+        [tasks.task_get(cur, task_id)],
+        attempts=attempts,
+        decisions=decisions,
+        artifacts=artifacts,
+        checkpoints=checkpoints,
+        withdrawn_rulings=withdrawn_rulings,
+    )[0]
+
+
+def expanded_tasks(
+    cur: psycopg.Cursor,
+    rows: list[dict[str, Any]],
+    *,
+    attempts: bool = False,
+    decisions: bool = False,
+    artifacts: bool = False,
+    checkpoints: bool = False,
+    withdrawn_rulings: bool = False,
+) -> list[dict[str, Any]]:
+    """`expanded_task` for each task row read by `tasks.task_get` or `tasks.task_list`.
+
+    Each history kind is read once for all the tasks, so a long list over a distant store
+    costs a handful of round trips rather than several per task.
+    """
+    ids = [row["task"]["task_id"] for row in rows]
+    limits = settings.limits(cur)
+    rulings = _by_task(cur, _RULINGS, ids)
+    record = _record_counts(cur, ids)
+    pulled = {
+        name: _by_task(cur, sql, ids)
+        for name, sql, wanted in (
+            ("attempts", _ATTEMPTS, attempts),
+            ("decisions", _DECISIONS, decisions),
+            ("artifacts", _ARTIFACTS, artifacts),
+            ("checkpoints", _CHECKPOINTS, checkpoints),
+        )
+        if wanted
+    }
+    expanded_rows = []
+    for row in rows:
+        task_id = row["task"]["task_id"]
+        expanded = {
+            **row,
+            **tasks.budget_report(row["task"]["name"], row["state"], limits),
+            "rulings": _in_force(rulings[task_id]),
         }
-    if withdrawn_rulings:
-        all_rulings = ruling_list(cur, task_id)
-        expanded["withdrawn_rulings"] = [row for row in all_rulings if row["status"] == "withdrawn"]
-        expanded["settled_rulings"] = [row for row in all_rulings if row["status"] == "settled"]
-        expanded["superseded_rulings"] = [
-            row for row in all_rulings if row["status"] == "superseded"
-        ]
-    if attempts:
-        expanded["attempts"] = attempt_list(cur, task_id)
-    if decisions:
-        expanded["decisions"] = decision_list(cur, task_id)
-    if artifacts:
-        expanded["artifacts"] = artifact_list(cur, task_id)
-    if checkpoints:
-        expanded["checkpoints"] = checkpoint_list(cur, task_id)
-    return expanded
+        if any(record[task_id].values()):
+            expanded["past_record"] = {
+                **record[task_id],
+                "read_with": f"mashu task show {task_id}",
+                "note": "what agents wrote before rulings existed; a record, not rules in force",
+            }
+        if withdrawn_rulings:
+            for status in ("withdrawn", "settled", "superseded"):
+                expanded[f"{status}_rulings"] = [
+                    item for item in rulings[task_id] if item["status"] == status
+                ]
+        for name, grouped in pulled.items():
+            expanded[name] = grouped[task_id]
+        expanded_rows.append(expanded)
+    return expanded_rows

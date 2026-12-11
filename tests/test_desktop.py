@@ -198,7 +198,7 @@ def test_a_read_cannot_write_even_if_the_code_behind_it_tries(dsn, monkeypatch):
 
     monkeypatch.setattr(application, "status_snapshot", writing_snapshot)
 
-    reply = ask(dsn, "status")
+    reply = ask(dsn, "settings.health")
 
     assert not reply["ok"] and reply["error"].startswith("database:")
     with db.transaction(dsn) as cur:
@@ -816,3 +816,19 @@ def test_the_agent_approval_switch_is_off_until_turned_on(dsn):
     assert ask(dsn, "approval.set", agent_approval=True)["result"] == {"agent_approval": True}
     assert ask(dsn, "approval.get")["result"] == {"agent_approval": True}
     assert ask(dsn, "approval.set", agent_approval="yes")["ok"] is False
+
+
+def test_a_kept_connection_the_store_dropped_is_opened_again_for_a_read(dsn):
+    kept = db.KeptConnection(dsn)
+    try:
+        first = desktop.answer(dsn, json.dumps({"id": 1, "op": "status", "args": {}}), kept)
+        with db.transaction(dsn) as cur:
+            cur.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            )
+        again = desktop.answer(dsn, json.dumps({"id": 2, "op": "status", "args": {}}), kept)
+    finally:
+        kept.close()
+    assert first["ok"] is True and again["ok"] is True
+    assert again["result"] == first["result"]

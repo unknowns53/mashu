@@ -124,7 +124,25 @@ body.setup .nav-items, body.setup .nav-foot { visibility: hidden; }
 .nav-foot .checked { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* panes */
-.page { flex: 1; display: flex; min-width: 0; }
+.page { flex: 1; display: flex; min-width: 0; position: relative; }
+/* Shown while a read outlasts LOADING_DELAY_MS, over whatever the panes still hold. */
+.page[data-loading]::after {
+  content: attr(data-loading);
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font-size: 13px;
+  animation: loading-pulse 0.9s ease-in-out infinite alternate;
+  z-index: 5;
+}
+.page[data-loading] .list-scroll, .page[data-loading] .detail-pane { opacity: 0.55; transition: opacity 0.2s; }
+@keyframes loading-pulse { from { opacity: 0.55; } to { opacity: 1; } }
 .list-pane {
   width: 340px;
   flex: none;
