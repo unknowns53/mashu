@@ -13,7 +13,7 @@ Mashu は、Claude Code や Codex など複数の AI agent が共有する外部
 - 作業状態の引き継ぎ  
 セッションをまたぐ作業の現在地、User がその作業について決定したこと、成果物の場所を Task として次のセッションに渡す。
 
-長い本文は持たない。ドメイン知識、要件定義、設計案などは、たとえば Obsidian の vault やリポジトリを原典とし、Mashu はその場所を指すのみとする。
+長い本文は持たない。ドメイン知識、要件定義、設計案などは、たとえば Obsidian の vault やリポジトリを原典とし、Mashu はその場所を指す。ノートの本文は DB に写さず、agent が求めたときに原典から読んで返す（[topic の原典](#topic-の原典source)を参照）。
 
 Memory、pain、review、配信の仕様は [docs/memory.md](docs/memory.md)、Project State の仕様は [docs/project-state.md](docs/project-state.md) に記載する。
 
@@ -196,9 +196,10 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 
 1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
 2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
-3. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
-4. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むので、登録し直さなくてよい。それ以外の値を設定している登録は、そちらが優先される
-5. 別のマシンが自分の DB を持っていたら、そのマシンで `mashu admin merge-from 'dbname=mashu host=localhost'` を実行して写す件数を確かめ、`--apply` を付けて共有 DB へ写す。写す先は前の手順のファイルで決まる。`--dsn` で渡すと接続文字列がパスワードごとプロセスの一覧に出るので、使わない
+3. ナレッジをドライブから読ませるときは、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを閲覧者として共有する。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵のファイルは作らない
+4. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
+5. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むので、登録し直さなくてよい。それ以外の値を設定している登録は、そちらが優先される
+6. 別のマシンが自分の DB を持っていたら、そのマシンで `mashu admin merge-from 'dbname=mashu host=localhost'` を実行して写す件数を確かめ、`--apply` を付けて共有 DB へ写す。写す先は前の手順のファイルで決まる。`--dsn` で渡すと接続文字列がパスワードごとプロセスの一覧に出るので、使わない
 
 ~~~json
 {
@@ -416,7 +417,16 @@ mashu deliver 1a2b3c4d topic --topic 難易度較正
 
 source は、topic の規則が要約している長い本文の場所である。Obsidian の vault のルートか、リポジトリのルートからの相対パスで書き、`#見出し` を添えてよい。絶対パス、`~` で始まるパス、`..` で外へ出るパスは拒否する。
 
-vault の場所は環境変数 `MASHU_VAULT_ROOT` だけが持ち、DB には保存しない。`MASHU_VAULT_ROOT` が設定されていて、source の最初の要素が vault の直下にあれば、`memory_list(topic=...)` は source に加えて、絶対パス `source_path` と、そこにファイルがあるか `source_exists` を返す。確認するのはファイルの有無だけで、ノートの中身は読まない。bootstrap の見出しには source を載せない。
+vault の場所は環境変数 `MASHU_VAULT_ROOT` だけが持ち、DB には保存しない。`MASHU_VAULT_ROOT` が設定されていて、source の最初の要素が vault の直下にあれば、`memory_list(topic=...)` は source に加えて、絶対パス `source_path` と、そこにファイルがあるか `source_exists` を返す。bootstrap の見出しには source を載せない。
+
+ノートの本文は `knowledge_read` が読む。source と同じ相対パスを受け取り、`.md` は省いてよく、`#見出し` があればその節だけを返す。`knowledge_search` は、パスか本文に語を含むノートの相対パスを返す。読む先（ナレッジの置き場）は設定で一つ選ぶ。
+
+| 置き場 | 選ぶ設定 | 読み方 |
+|---|---|---|
+| 手元の vault | `MASHU_VAULT_ROOT` | そのフォルダの中のファイルを読む |
+| Google ドライブのフォルダ | `MASHU_DRIVE_FOLDER_ID` | サーバーに付いたサービスアカウントで、そのフォルダの下だけを読む。Cloud Run のように、メタデータサーバーから token を取れる所でだけ動く |
+
+両方が設定されていれば、ドライブを読む。ドライブに同期した vault は、vault のルートに当たるフォルダの ID を渡せば、手元と同じ source で読める。サービスアカウントが見えるのは User が共有したフォルダだけなので、共有するフォルダが読める範囲を決める。どちらの置き場も読むだけで、書き換えない。
 
 ## Project と Task
 
@@ -447,7 +457,7 @@ Task の Current State は goal、approach、status、open questions、blockers�
 
 ### MCP tool
 
-MCP tool は 18 個存在する。引数と制限は各 tool の説明として記載されている。
+MCP tool は 20 個存在する。引数と制限は各 tool の説明として記載されている。
 
 | 分類 | Tool | 役割 |
 |---|---|---|
@@ -462,6 +472,8 @@ MCP tool は 18 個存在する。引数と制限は各 tool の説明として�
 | Memory | `memory_change_instructed` | User が指示した retire、置き換え、復帰を、提案から適用まで一回で実行する。置き換えは「エージェントの承認」がオフなら提案にとどめ、User が review で適用する |
 | Memory | `memory_redeliver` | User が指示した配信先の変更を、提案から適用まで一回で実行する |
 | Memory | `memory_change_withdraw` | 不要となった proposal を取り下げる |
+| Knowledge | `knowledge_read` | topic の source などのノートを、ナレッジの置き場から読む。`#見出し` でその節だけを返す |
+| Knowledge | `knowledge_search` | パスか本文に語を含むノートを探し、相対パスを返す |
 | Project State | `project_list` | Project、そのフォルダ、Task の件数を確認する |
 | Project State | `task_create` | 類似した open な Task が無いか確かめてから Task を作成する |
 | Project State | `task_get` | Current State の全文と、User の裁定を User の言葉つきですべて読む。Task を続ける前に必ず呼ぶ |
@@ -522,7 +534,8 @@ User が配信先の変更を指示した      → memory_redeliver
 | `MASHU_DATABASE_URL_FILE` | 上の接続文字列のファイルの場所を差し替える |
 | `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
 | `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](#リモートから接続する)を参照 |
-| `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決に使用 |
+| `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決と、`knowledge_read` の読む先に使用 |
+| `MASHU_DRIVE_FOLDER_ID` | `knowledge_read` が読む Google ドライブのフォルダの ID。設定すると `MASHU_VAULT_ROOT` より優先する |
 | `MASHU_BANNED_PATTERNS` | 書き込みを拒否する禁止パターンのファイルの場所。検査の仕組みは [docs/memory.md](docs/memory.md) に記載 |
 | `MASHU_GUARD_ACTIONS` | PreToolUse hook が action を判定する規則のファイルの場所。既定は `.mashu-guard-actions` |
 | `MASHU_EXE` | デスクトップアプリが起動する `mashu` の実行ファイル |
