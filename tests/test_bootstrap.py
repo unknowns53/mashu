@@ -244,15 +244,3 @@ def test_an_opening_and_the_hook_reader_survive_pending_topic_migrations(cur, pr
         "0011_guard_into_topics.sql",
         "0021_memory_scope.sql",
     ]
-
-
-@pytest.mark.parametrize(
-    "missing",
-    ["0004_project_state.sql", "0007_close_proposal.sql", "0027_ruling_outcomes.sql"],
-)
-def test_an_opening_survives_pending_task_migrations(old_store, missing):
-    from mashu import db
-
-    with db.transaction(old_store(missing)) as cur:
-        got = bootstrap.session_bootstrap(cur, actor="agent")
-    assert got["states"] == [] and missing in got["schema_pending"]

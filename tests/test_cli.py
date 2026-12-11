@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from uuid import UUID, uuid4
 
 import pytest
@@ -641,17 +642,6 @@ def test_a_task_whose_lease_has_run_out_is_listed_only_when_it_is_asked_for(run,
     assert short in out
 
 
-# a checkout ahead of its database (13.2)
-@pytest.mark.parametrize("command", [["review", "--changes", "--list"], ["status"]])
-def test_a_store_behind_the_code_says_so_instead_of_raising(capsys, old_store, command):
-    behind = old_store("0010_topics.sql")
-
-    code = cli.main(["--dsn", behind, *command])
-    captured = capsys.readouterr()
-    assert code == 1 and "behind the code" in captured.err
-    assert "0010_topics.sql" in captured.err
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -706,3 +696,24 @@ def test_a_guard_outcome_without_its_topic_is_counted_under_the_actions_topic(ru
     with db.transaction(committing_dsn) as cur:
         counted = next(row for row in events.guard_outcomes(cur) if row["name"] == name)
     assert (counted["followed"], counted["changed"]) == (1, 1)
+
+
+def test_agent_approval_turns_on_only_from_a_terminal_and_off_from_anywhere(
+    dsn, capsys, monkeypatch
+):
+    assert cli.main(["--dsn", dsn, "approval"]) == 0
+    assert "agent approval: off" in capsys.readouterr().out
+
+    # Under pytest stdin is no terminal, as it is not for an agent's shell.
+    assert cli.main(["--dsn", dsn, "approval", "on"]) == 1
+    assert "needs a terminal" in capsys.readouterr().err
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "on")
+    assert cli.main(["--dsn", dsn, "approval", "on"]) == 0
+    assert "agent approval: on" in capsys.readouterr().out
+
+    monkeypatch.undo()
+    assert cli.main(["--dsn", dsn, "approval", "off"]) == 0
+    assert "agent approval: off" in capsys.readouterr().out

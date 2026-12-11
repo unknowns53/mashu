@@ -410,7 +410,7 @@ def test_a_long_body_carried_over_unchanged_still_passes(cur, project_id, monkey
         assert (row["content"], row["status"]) == (body, "active"), carry.__name__
 
 
-def test_why_is_kept_on_the_evidence_that_memory_get_returns(mcp):
+def test_why_is_kept_on_the_evidence_that_memory_get_returns(mcp, approving):
     why = "a body averaging 200 chars hid the rule under the measurement that taught it"
     answer = mcp(
         "memory_admit",

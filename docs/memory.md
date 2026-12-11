@@ -103,17 +103,22 @@ append-only の記録で、1 エントリが一度の痛みに対応する。
 候補（nomination）を作れるのは二経路である。
 
 1. `pain_report` の incident（自動生成）
-2. Agent が会話中の User の記録指示を運ぶ場合（`memory_admit` に本文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。`why` を添えると、その行の `what` に理由が残る。候補の作成と採用は同じ transaction で行い、1 回の呼び出しで完了する。実行者は Agent のまま記録し、承認根拠に短い原文と取得可能な会話参照を別に記録する）
+2. Agent が会話中の User の記録指示を運ぶ場合（`memory_admit` に本文と指示の短い原文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。`why` を添えると、その行の `what` に理由が残る。この先は次に述べる「エージェントの承認」で分かれる）
 
-incident から自動生成した候補と、Agent 自身の追加・変更案は pending のまま残る。**明示指示を受けて Agent が実行する新規採用や変更には、別画面での再承認を要求しない。** 出所には `user_instruction` と指示の短い原文、会話参照を記録し、actor は Agent として残す。MCP の Tool は承認の種類を引数に取らず、サーバーが `user_instruction` を記録する。Agent が実行できる承認はそれしか無いので、引数にしても誤りの元にしかならない。これは認証ではなく監査用の出所記録であり、サーバーは会話中に本当にその指示があったか検証できない。Agent 自身の有用性判断、confidence、反対が無かったことは承認ではない。MCP instructions と運用上の信頼でこの境界を守る。
+**Agent が引いた User の原文だけで規則を足したり差し替えたりしてよいかは、User が「エージェントの承認」（`setting` の `agent_approval`）で決める。既定はオフである。**切り替えはデスクトップアプリの設定、TUI の Settings、`mashu approval on|off` で行う。Agent も CLI を実行できるので、`mashu approval on` は標準入出力が端末であり、確認に `on` と打たれたときだけオンにする。オフにする向きは確認しない。サーバーは、会話中に本当にその指示があったかも、User がその場の注意でなく続く規則として残すつもりだったかも検証できない。Agent が User のその場の訂正を恒久規則と取り違えることもあり、MCP instructions の文面ではそれを止められない。どのモデルなら任せてよいかは Mashu ではなく User が判断するので、境界をスイッチとしてコードに置く。
 
-新規採用は常に明示指示の根拠を伴う `memory_admit` を通る。`memory_nominate` は候補を作るだけで採用せず、Agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**Agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として Agent の実行とは区別する。
+- オフのとき、`memory_admit` は候補を作るだけで採用しない。`ledger` の行の `what` には、理由の下に Agent が引いた原文と会話参照を入れ、review で読めるようにする。本文が既存の pending 候補と照合で一致すれば、その候補の evidence に足す。応答は候補が待ち行列にあることを告げ、User に「記憶した」と報告しないよう文面で指示する。delivery と topic は User が review で選ぶので、Agent が渡しても読まない。候補 ID を渡す採用は拒否する。`memory_change_instructed` の replace は提案を作るだけで適用せず、`memory_change_apply` も replace の提案を適用しない。
+- オンのとき、`memory_admit` は候補の作成と採用を同じ transaction で行い、1 回の呼び出しで完了する。replace も提案から適用まで 1 回で行う。
 
-本文を渡された `memory_admit` は、Agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、Agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。Agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。
+どちらの場合も、retire・復帰・配信の変更は明示指示を受けた Agent がその場で実行する。Agent の実行には別画面での再承認を要求しない。 出所には `user_instruction` と指示の短い原文、会話参照を記録し、actor は Agent として残す。MCP の Tool は承認の種類を引数に取らず、サーバーが `user_instruction` を記録する。Agent が実行できる承認はそれしか無いので、引数にしても誤りの元にしかならない。これは認証ではなく監査用の出所記録であり、サーバーは会話中に本当にその指示があったか検証できない。Agent 自身の有用性判断、confidence、反対が無かったことは承認ではない。MCP instructions と運用上の信頼でこの境界を守る。
 
-`memory_admit` で `delivery='topic'` にまだ無い topic を指定するときは、発動条件の一文（`topic_trigger`）と、見出しを載せる Project（省略すると全セッション）を添える。topic は記憶の採用に進む直前に同じ transaction で作り、採用せずに止まった場合も、容量の判定などで拒否された場合も作らない。空の topic を残さないためである。作成の event には採用と同じ承認出所を記録する。発動条件が無いときは、何を渡せばよいかを示して拒否する。既にある topic に発動条件を渡せるのは、その topic と同じ発動条件・Project のとき（同じ request の再送）だけである。新しい topic の原典（5 節の source）は `topic_source` で添えられ、既にある topic に渡せるのは同じ source のときだけである。
+Agent による新規採用は、エージェントの承認がオンのときだけ、明示指示の根拠を伴う `memory_admit` を通る。`memory_nominate` は候補を作るだけで採用せず、Agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**Agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として Agent の実行とは区別する。
 
-直接操作では User が delivery を選ぶ。会話中の明示指示から Agent が採用する場合は、nomination の Project と既定 delivery を使い、必要な指定は提案に含める。
+エージェントの承認がオンのとき、本文を渡された `memory_admit` は、Agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、Agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。Agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。
+
+エージェントの承認がオンのとき、`memory_admit` で `delivery='topic'` にまだ無い topic を指定するときは、発動条件の一文（`topic_trigger`）と、見出しを載せる Project（省略すると全セッション）を添える。topic は記憶の採用に進む直前に同じ transaction で作り、採用せずに止まった場合も、容量の判定などで拒否された場合も作らない。空の topic を残さないためである。作成の event には採用と同じ承認出所を記録する。発動条件が無いときは、何を渡せばよいかを示して拒否する。既にある topic に発動条件を渡せるのは、その topic と同じ発動条件・Project のとき（同じ request の再送）だけである。新しい topic の原典（5 節の source）は `topic_source` で添えられ、既にある topic に渡せるのは同じ source のときだけである。
+
+直接操作と review では User が delivery を選ぶ。エージェントの承認がオンで Agent が採用する場合は、nomination の Project と既定 delivery を使い、必要な指定は提案に含める。
 
 **重複の防止は照合が担い、lock は同時到着だけを担う。**候補の生成前に pending の候補と照合し、閾値以上なら新規候補を作らず今回の `ledger` の行を既存候補の evidence に追加する。同じ規則が待ち行列に二行並ぶと、人は二度決めても配信の容量には一つしか載せられず、しかも重複は読むまで見えない。ただし二度目・三度目の痛みを捨ててよいわけではない。**何回起きたかは、配信の容量に載せるかどうかの判断のほとんどを占める。**保留中（`deferred_at`）の候補に evidence が付いた場合は保留を解いて一覧へ戻す。保留は「今は決めない」という当時の状況についての判断であり、その後さらに痛んだなら状況が変わっている。保留の理由（`defer_reason`）は残し、次の読み手が自分の以前の言葉を新しい痛みの隣で読めるようにする。
 
@@ -122,7 +127,7 @@ incident から自動生成した候補と、Agent 自身の追加・変更案�
 | 経路 | 扱い |
 |---|---|
 | `pain_report`（1） | 通常の条件で候補を生成し、衝突した tombstone の id を `conflicts` に記録する。active な後継と一致すれば配信問題として扱う |
-| `memory_admit` に本文を渡す経路（2） | 候補に衝突した tombstone を記録する。withdrawn / legacy はその conflict を踏まえた明示指示なしに採用できず、採用せずに候補を返す。relocated / superseded は警告として応答に含める |
+| `memory_admit` に本文を渡す経路（2） | 候補に衝突した tombstone を記録し、review に表示する。エージェントの承認がオンなら、withdrawn / legacy はその conflict を踏まえた明示指示なしに採用できず、採用せずに候補を返す。relocated / superseded は警告として応答に含める |
 | `memory_admit` / `memory_change_apply` | nomination または proposal の version、対象、後継内容・Project・evidence、conflict の現在状態を照合し、読み取り後に変わっていたら拒否する。適用承認根拠を event に保存する |
 | CLI / TUI の直接操作（登録、本文の書き換え、Temporary Context からの変換） | 直接操作として `user_direct` を保存する。withdrawn / legacy の conflict は理由を見せ、対象 ID の明示的な確認を要求する |
 
@@ -257,11 +262,11 @@ Memories TUI の `c` とデスクトップアプリは、active な Memory と T
 | `memory_list` | 指定 Project に届く active な記憶を列挙する。`always`（または `global`）は全セッションへ push される記憶を返す。`topic` を渡すと、その topic の発動条件・source（vault のノートなら `source_path` と `source_exists`）と規則の本文を返し、読んだことをセッション単位で event_log に残す |
 | `memory_get` | 指定した Memory の本文、revision、evidence、retire の情報を返す。retire された Memory の本文は明示取得でのみ読む |
 | `memory_nominate` | Agent 自身の replace 提案の後継を pending 候補として作るだけで採用しない。kind = `proposed` で記録し、他の候補に合流しない。本文は上限（既定 120 字）までで、理由は `why` に渡す |
-| `memory_admit` | 承認根拠を必須にして採用する。本文を渡すと候補の作成と採用を 1 回で行い（本文は 120 字まで、理由は `why`）、合流した既存候補や未対応の withdrawn / legacy conflict があれば採用せず候補を返す。候補 ID で採用するときは読み取った nomination version を必須にする。まだ無い topic は発動条件つき（原典を指すなら `topic_source` も）で指定すると記憶とともに作る。実行者 Agent と `user_instruction` の出所を別に保存し、request replay には初回応答を返す |
+| `memory_admit` | エージェントの承認がオフなら、指示の原文つきの候補を作るだけで採用しない。オンなら承認根拠を必須にして採用する。本文を渡すと候補の作成と採用を 1 回で行い（本文は 120 字まで、理由は `why`）、合流した既存候補や未対応の withdrawn / legacy conflict があれば採用せず候補を返す。候補 ID で採用するときは読み取った nomination version を必須にする。まだ無い topic は発動条件つき（原典を指すなら `topic_source` も）で指定すると記憶とともに作る。実行者 Agent と `user_instruction` の出所を別に保存し、request replay には初回応答を返す |
 | `memory_change_propose` | Agent 自身の retire / replace / restore / redeliver 案を作成・更新する。redeliver は本文を変えずに配信条件だけを変え、まだ無い topic を名前と発動条件つきで指定すると適用時にその topic を作る。replace は後継 nomination version と配信条件を固定する |
-| `memory_change_apply` | proposal version、対象 revision、conflict、承認根拠、request ID を照合して一度だけ適用する |
+| `memory_change_apply` | proposal version、対象 revision、conflict、承認根拠、request ID を照合して一度だけ適用する。エージェントの承認がオフなら replace の提案は適用しない |
 | `memory_redeliver` | User が指示した配信条件の変更を、redeliver 案の作成と適用まで一つの transaction で行う。Project は一つだけ取り、所属 Project が変わらなければほかの届け先を保つ。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
-| `memory_change_instructed` | User が指示した retire / replace / restore を、案の作成と適用まで一つの transaction で行う。replace の後継候補もその場で作る。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
+| `memory_change_instructed` | User が指示した retire / replace / restore を、案の作成と適用まで一つの transaction で行う。replace の後継候補もその場で作る。エージェントの承認がオフなら replace は案の作成で止め、User が review で適用する。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
 | `memory_change_withdraw` | 不要になった pending Memory change を理由つきで取り下げる |
 
 Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
@@ -284,6 +289,7 @@ Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 | `mashu pain` | incident の手動記録（CLI から）。`--violated <id>` は守られなかった active Memory を、`--ignored-task <id>` は使われなかった state の Task を、`--ignored-source <file>` は使われなかった指示ファイルや skill を指す |
 | `mashu ledger` | `ledger` の閲覧 |
 | `mashu guard <action>` | guard の照会。action に結びついた topic の規則を表示し、規則があれば終了コード 2 を返す。PreToolUse フックが読み、呼び出しの文脈に足す。`--outcome same\|changed --topic <name>` は `guard_followed` を書く口で、今のフックは呼ばない |
+| `mashu approval [on\|off]` | エージェントの承認の表示と切り替え（User のみ）。オンにするには端末での確認が要る |
 | `mashu deliver <id> <delivery>` | delivery の変更。topic へは `--topic <name>` で移す。project へは届く Project ごとに `--project <name>` を繰り返し、挙げなかった Project には届かなくなる |
 | `mashu topic` | topic の一覧・作成・編集・削除（User のみ）。active な規則が無い topic だけを消せる。一度も使われていなければ削除し、retire された規則や提案が参照していれば archive する。`mashu topic show <name>` で規則の本文を読む。`--edit <name> --action <act>` で action に結びつけ、`--no-action` で外す。一覧と show は結びついた action を `before: <act>` と示す。`--source <path>`（`--add` / `--edit`）で原典を指し、`--source -` で外す |
 | `mashu project` / `mashu folder` | Project の一覧と cwd 対応表（User のみ作成）。`mashu project --remove <name>` は、active な記憶・route・open な Task・未完了の topic・有効な Temporary Context・pending の候補や提案が残る Project を、残っているものを示して拒否する。一度も使われていなければ削除し、過去の記録が参照していれば archive する。archive した Project は一覧から外れ、名前は再利用できない |

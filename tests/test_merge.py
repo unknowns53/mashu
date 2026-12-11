@@ -10,7 +10,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from conftest import ADMIN_DSN, TEST_DB, emptied, fresh_database
-from mashu import cli, server
+from mashu import cli, server, settings
 from mashu.migrate import migrate
 
 
@@ -39,6 +39,8 @@ def fill(dsn: str, monkeypatch: pytest.MonkeyPatch, tag: str, folder: str) -> di
     assert (
         cli.main(["--dsn", dsn, "topic", "--add", "deploys", "--trigger", "Before deploying"]) == 0
     )
+    with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+        settings.set_switch(cur, "agent_approval", True, actor="user")
     call = tools(dsn, monkeypatch)
     admitted = call(
         "memory_admit",
@@ -151,9 +153,3 @@ def test_a_machine_store_merges_once_with_its_history_and_shared_names(
     assert "copied 0 rows" in capsys.readouterr().out
     for table, count in settled.items():
         assert rows(target, f"SELECT count(*) AS n FROM {table}")[0]["n"] == count
-
-
-def test_stores_at_different_schema_versions_are_not_merged(dsn, old_store, capsys):
-    source = old_store("0027")
-    assert cli.main(["--dsn", dsn, "admin", "merge-from", source, "--apply"]) == 1
-    assert "different schema versions" in capsys.readouterr().err

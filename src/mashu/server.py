@@ -70,9 +70,10 @@ INSTRUCTIONS = (
     "knowledge was there, name where (violated_memory_id, ignored_task_id, ignored_source) "
     "and no candidate is made; a one-time fix, such as editing a doc, is "
     "prevention_kind='work' with task_id. "
-    "Durable Memory changes need the user's explicit instruction. Asked to remember a "
-    "standing rule, call memory_admit; 'remember' can also mean take it to heart, so ask "
-    "before writing when the user named neither Mashu nor a lasting rule. Retire, replace, "
+    "Durable Memory changes need the user's explicit instruction. Asked to keep a "
+    "standing rule, call memory_admit; it may only queue it for review. "
+    "'Remember' can also mean take it to heart, so ask first unless the user named Mashu "
+    "or a lasting rule. Retire, replace, "
     "or restore as asked takes memory_change_instructed, a delivery move memory_redeliver; "
     "a standing proposal they approve memory_change_apply; your own idea goes to "
     "memory_change_propose and stays pending, and your confidence or their silence is not "
@@ -237,6 +238,18 @@ _PROVENANCE = (
     "it came from (a path under the home directory is stored from ~), and a new "
     "`request_id`; a resent request_id returns the first answer. The Agent executes it; "
     "this provenance is not authentication."
+)
+
+
+#: Why an agent may not apply a replace while agent approval is off.
+_REPLACE_REVIEW_ONLY = (
+    "agent approval is off in Mashu's settings, so a replace is applied only in the user's "
+    "review; leave it pending and tell the user it waits for their review"
+)
+#: Why an agent's admission by candidate id is refused while agent approval is off.
+_REVIEW_ONLY = (
+    "agent approval is off in Mashu's settings, so a candidate is admitted only in the user's "
+    "review; pass `content` to file one there, and tell the user it waits for their review"
 )
 
 
@@ -556,10 +569,22 @@ def build_server(**options: Any) -> Any:
 
     @server.tool(
         description=(
-            "Admit a new Memory with explicit instruction provenance.\n\n"
-            "Admit only a standing rule the user asked Mashu to keep. What the user decided for "
-            "current work belongs in the task's rulings, and an expiring condition in the user's "
-            "Temporary Context (`mashu remember --until`); offer those instead. Choose the "
+            "Admit, or file for the user's review, a standing rule the user asked Mashu to "
+            "keep.\n\n"
+            "Call it only when the user named Mashu or memory, or asked for a rule that lasts "
+            "beyond this work; a correction of what you just did is to be followed, not filed. "
+            "What the user decided for current work belongs in the task's rulings, and an "
+            "expiring condition in the user's Temporary Context (`mashu remember --until`); "
+            "offer those instead. Pass `instruction`, a short exact quote of the user's words "
+            "asking for it, and the `conversation_ref` it came from (a path under the home "
+            "directory is stored from ~).\n\n"
+            "Unless the user turned agent approval on in Mashu's settings, nothing becomes "
+            "Memory here: the answer has `queued: true`, the rule waits in the review queue "
+            "with your quote, and the user admits it there and picks its delivery, so only "
+            "`content`, `project`, and `why` are read. Tell the user it waits for their review, "
+            "not that it was remembered.\n\n"
+            "With agent approval on, pass a new `request_id` too; a resent request_id returns "
+            "the first answer. Choose the "
             "delivery by where forgetting breaks work: `always` anywhere, `project` in one "
             "place, `topic` in one kind of work. Left out, delivery is the project routed from "
             "the server's working directory, or always when that directory is unrouted, so "
@@ -568,7 +593,7 @@ def build_server(**options: Any) -> Any:
             "nomination and admission happen in one call. If it joins an already pending "
             "candidate or repeats withdrawn or legacy retired Memory, it stops with "
             "`admitted: false` and returns the nomination to read; then pass that "
-            f"`nomination_id` and its `version` as `nomination_version`. {_PROVENANCE} "
+            "`nomination_id` and its `version` as `nomination_version`. "
             "Invalidated or legacy conflicts need `conflict_ids` and a `conflict_instruction` "
             "in which the user addresses them. "
             "For a rule the user wants read only during one kind of work, pass "
@@ -581,8 +606,8 @@ def build_server(**options: Any) -> Any:
         )
     )
     def memory_admit(
-        request_id: UUID,
         instruction: str,
+        request_id: UUID | None = None,
         nomination_id: UUID | None = None,
         nomination_version: int | None = None,
         content: str | None = None,
@@ -596,6 +621,26 @@ def build_server(**options: Any) -> Any:
         why: str | None = None,
         topic_source: str | None = None,
     ) -> dict[str, Any]:
+        try:
+            with db.transaction() as cur:
+                approving = settings.switch(cur, "agent_approval")
+                if not approving and content is not None:
+                    project_id, _, _ = _project(cur, project)
+                    answer = nominations.file_instructed(
+                        cur,
+                        content=content,
+                        actor=actor(),
+                        approval=_instructed(instruction, conversation_ref),
+                        project_id=project_id,
+                        why=why,
+                    )
+                    return _plain({"ok": True, **answer})
+        except MashuError as error:
+            return _failure(error)
+        if not approving:
+            return _failure(MashuError(_REVIEW_ONLY))
+        if request_id is None:
+            return _failure(MashuError("request_id is required while agent approval is on"))
         if topic_trigger is not None and topic is None:
             return _failure(MashuError("topic_trigger opens the topic named by topic; pass both"))
         if topic_source is not None and topic is None:
@@ -757,7 +802,8 @@ def build_server(**options: Any) -> Any:
             "longer matches that instruction, get a new instruction first. Invalidated or "
             "legacy conflicts need `conflict_ids` and a `conflict_instruction` addressing them, "
             "and restoring a Memory retired as withdrawn or legacy needs a "
-            f"`reversal_instruction`. {_PROVENANCE}"
+            "`reversal_instruction`. A replace is applied here only while the user has agent "
+            f"approval on in Mashu's settings; otherwise it waits for their review. {_PROVENANCE}"
         )
     )
     def memory_change_apply(
@@ -772,6 +818,13 @@ def build_server(**options: Any) -> Any:
     ) -> dict[str, Any]:
         try:
             with capacity.doors("mcp"), db.transaction() as cur:
+                change = memory_changes.get(cur, change_id)
+                if (
+                    change is not None
+                    and change["operation"] == "replace"
+                    and not settings.switch(cur, "agent_approval")
+                ):
+                    raise MashuError(_REPLACE_REVIEW_ONLY)
                 result = memory_changes.apply(
                     cur,
                     change_id,
@@ -847,7 +900,9 @@ def build_server(**options: Any) -> Any:
             "own step (`c` in the Memories TUI); tell them so.\n"
             "- replace (active Memory): `content`, the successor rule, and optional `why`; the "
             "successor keeps the old delivery, and `retire_reason` defaults to the instruction. "
-            f"{body_contract}\n"
+            "Unless the user turned agent approval on in Mashu's settings, a replace is only "
+            "proposed (`queued: true`) and the user applies it in review; tell them it waits "
+            f"there. {body_contract}\n"
             "- restore (retired Memory): `restore_reason`; a Memory retired as withdrawn or "
             "legacy also needs `reversal_instruction`, the user's words addressing that "
             "retirement.\n"
@@ -891,6 +946,7 @@ def build_server(**options: Any) -> Any:
                     content=content,
                     why=why,
                     restore_reason=restore_reason,
+                    queue_replace=not settings.switch(cur, "agent_approval"),
                 )
                 return _plain({"ok": True, **result})
         except MashuError as error:

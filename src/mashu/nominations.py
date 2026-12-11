@@ -15,8 +15,12 @@ from mashu.errors import MashuError, RefusedError
 KINDS = ("incident", "rederivation", "user_explicit", "proposed")
 
 #: What the ledger records when an agent carries an instruction in (5.1).
-CLAIMED_WHAT = "a user instruction carried by an agent; admission records its approval source"
+#: Every wording this account has had starts so, and readers match on it to skip it.
+CLAIMED_START = "a user instruction carried by an agent"
+CLAIMED_WHAT = CLAIMED_START
 PROPOSED_WHAT = "a successor an agent drafted for its own replace proposal, not a user instruction"
+#: The line under the reason that holds the user's words as the agent quoted them.
+QUOTE_PREFIX = "the user's words as the agent quoted them: "
 
 #: What an agent is told when the instruction it carries repeats something already withdrawn.
 _TOMBSTONE_NOTE = (
@@ -230,8 +234,12 @@ def _nominate(
     why: str | None,
     join_pending: bool,
     stated: tuple[str, str, str],
+    claim: str | None = None,
 ) -> dict[str, Any]:
-    """Write the ledger row and the candidate for a body someone stated, ledger kind first."""
+    """Write the ledger row and the candidate for a body someone stated, ledger kind first.
+
+    `claim` is added to the ledger row's account under the reason, for the reviewer to read.
+    """
     from mashu import memories
 
     ledger_kind, nomination_kind, default_what = stated
@@ -239,6 +247,7 @@ def _nominate(
     why = (why or "").strip() or None
     memories.check_body(content, limit=settings.limit(cur, "content_limit"), why=why)
     verdict = redact.gate({"content": content, "why": why})
+    what = "\n".join(part for part in (why or default_what, claim) if part)
 
     cur.execute(
         "SELECT pg_advisory_xact_lock(%s, %s)", (capacity.LOCK_NAMESPACE, capacity.LOCK_PAIN)
@@ -253,7 +262,7 @@ def _nominate(
         VALUES (%s, %s, %s, %s, %s)
         RETURNING ledger_id
         """,
-        (ledger_kind, why or default_what, content, project_id, actor),
+        (ledger_kind, what, content, project_id, actor),
     )
     ledger_id = cur.fetchone()["ledger_id"]
     events.record(cur, "pain_recorded", actor, ledger_id=ledger_id, detail={"kind": ledger_kind})
@@ -302,6 +311,15 @@ def _nominate(
     return result
 
 
+#: SQL true for a nomination `n` waiting in the queue. A replace proposal's successor is
+#: decided with the proposal, so it is not one: admitting it alone would leave the old rule
+#: and its successor both in force.
+QUEUED = """n.status = 'pending' AND NOT EXISTS (
+    SELECT 1 FROM memory_change c
+    WHERE c.successor_nomination_id = n.nomination_id AND c.status = 'pending'
+)"""
+
+
 def pending_nominations(
     cur: psycopg.Cursor, *, include_deferred: bool = True
 ) -> list[dict[str, Any]]:
@@ -310,7 +328,7 @@ def pending_nominations(
         f"""
         SELECT n.*, s.name AS project_name
         FROM nomination n LEFT JOIN project s ON s.project_id = n.project_id
-        WHERE n.status = 'pending'
+        WHERE {QUEUED}
         {"" if include_deferred else "AND n.deferred_at IS NULL"}
         ORDER BY n.created_at, n.nomination_id
         """
@@ -325,7 +343,7 @@ def pending_nominations(
 def deferred_count(cur: psycopg.Cursor) -> int:
     """How many pending candidates the sitting is holding back."""
     cur.execute(
-        "SELECT count(*) AS n FROM nomination WHERE status = 'pending' AND deferred_at IS NOT NULL"
+        f"SELECT count(*) AS n FROM nomination n WHERE {QUEUED} AND deferred_at IS NOT NULL"
     )
     return cur.fetchone()["n"]
 
@@ -746,6 +764,45 @@ def _remembered(
         "conflicts": nomination["conflict_snapshot"],
         **gate,
     }
+
+
+def file_instructed(
+    cur: psycopg.Cursor,
+    *,
+    content: str,
+    actor: str,
+    approval: dict[str, Any],
+    project_id: UUID | None = None,
+    why: str | None = None,
+) -> dict[str, Any]:
+    """Queue a rule an agent says the user asked to keep, for the user to admit in review.
+
+    The server cannot tell whether the user said the quoted words or meant them as a standing
+    rule, so an agent's call never makes Memory: the quote and its conversation reference go
+    into the ledger row the review shows as evidence, and only the user's admission decides.
+    """
+    source = approvals.validate(approval)
+    claim = f"{QUOTE_PREFIX}{source['instruction']}"
+    if source.get("conversation_ref"):
+        claim += f" ({source['conversation_ref']})"
+    nominated = _nominate(
+        cur,
+        content=content,
+        actor=actor,
+        project_id=project_id,
+        why=why,
+        join_pending=True,
+        stated=("claimed", "user_explicit", CLAIMED_WHAT),
+        claim=claim,
+    )
+    return {"queued": True, "note": _QUEUED_NOTE, **nominated}
+
+
+#: What an agent is told after filing, so it does not report the rule as remembered.
+_QUEUED_NOTE = (
+    "not Memory yet: the candidate waits in the user's review queue, and only the user admits "
+    "it. Tell the user it is waiting for their review; do not say it was remembered."
+)
 
 
 def decline(cur: psycopg.Cursor, nomination_id: UUID, *, actor: str, reason: str) -> dict[str, Any]:

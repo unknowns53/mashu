@@ -283,6 +283,9 @@ section > h2 .spacer { flex: 1; }
 .entry .note { margin-top: 4px; color: var(--text-2); font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 .entry .note b { font-weight: 600; color: var(--text-3); margin-right: 6px; }
 .entry.old .text { color: var(--text-2); }
+/* An entry or current-state field the search box matched inside the selected task. */
+.entry.hit { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; padding-right: 8px; }
+.fields dd.hit { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
 .empty-note { color: var(--text-3); }
 details.more { margin-top: 10px; }
 details.more > summary { color: var(--text-2); font-size: 13px; cursor: pointer; list-style: none; }

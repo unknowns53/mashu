@@ -128,10 +128,11 @@ def set_delivery(
 
 
 def _latest_reason(detail: dict[str, Any]) -> str:
-    """The newest written reason on a Memory, ignoring fixed account placeholders."""
-    fixed = (memories._EXPLICIT_WHAT, nominations.CLAIMED_WHAT, nominations.PROPOSED_WHAT)
+    """The newest written reason on a Memory, without fixed accounts or quoted instructions."""
+    fixed = (memories._EXPLICIT_WHAT, nominations.CLAIMED_START, nominations.PROPOSED_WHAT)
     for item in detail.get("basis") or ():
-        what = item.get("what")
+        lines = (item.get("what") or "").split("\n")
+        what = "\n".join(line for line in lines if not line.startswith(nominations.QUOTE_PREFIX))
         if what and not any(what.startswith(prefix) for prefix in fixed):
             return what
     return ""

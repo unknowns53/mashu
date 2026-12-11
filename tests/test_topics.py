@@ -350,7 +350,7 @@ def test_admission_files_a_candidate_under_a_topic_and_its_project(cur, project_
 # the MCP boundary
 
 
-def test_memory_list_and_admit_reach_a_topic_by_name_for_this_server_session(mcp, dsn):
+def test_memory_list_and_admit_reach_a_topic_by_name_for_this_server_session(mcp, dsn, approving):
     from mashu import db
 
     assert "exactly one" in mcp("memory_list")["error"]
@@ -390,7 +390,7 @@ def test_memory_list_and_admit_reach_a_topic_by_name_for_this_server_session(mcp
 
 
 def test_memory_admit_opens_a_new_topic_only_with_its_trigger_and_only_if_the_rule_lands(
-    mcp, dsn, monkeypatch
+    mcp, dsn, monkeypatch, approving
 ):
     from mashu import db
 
@@ -533,7 +533,7 @@ def test_a_topic_source_that_is_not_a_relative_line_is_refused(cur, source, refu
 
 
 def test_memory_admit_opens_a_topic_with_its_source_and_memory_list_follows_it(
-    mcp, dsn, vault_root
+    mcp, dsn, vault_root, approving
 ):
     from mashu import db
 

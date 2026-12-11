@@ -921,6 +921,18 @@ def limits_set(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
     return {"limits": settings.set_limits(cur, changes, actor=ACTOR)}
 
 
+def approval_get(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
+    return {"agent_approval": settings.switch(cur, "agent_approval")}
+
+
+def approval_set(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
+    on = args.get("agent_approval")
+    if not isinstance(on, bool):
+        raise MashuError("agent_approval is true or false")
+    settings.set_switch(cur, "agent_approval", on, actor=ACTOR)
+    return approval_get(cur, args)
+
+
 def _checkout() -> str | None:
     """The git checkout this package is installed from in editable mode, if it is one."""
     for parent in Path(__file__).resolve().parents:
@@ -1009,6 +1021,8 @@ OPERATIONS: dict[str, Operation] = {
     "limits.get": limits_get,
     "version": version,
     "limits.set": limits_set,
+    "approval.get": approval_get,
+    "approval.set": approval_set,
     "schema.status": schema_status,
 }
 
@@ -1038,6 +1052,7 @@ READS = frozenset(
         "route.list",
         "ledger.list",
         "limits.get",
+        "approval.get",
         "version",
         "schema.status",
     }

@@ -140,3 +140,44 @@ def set_limits(
                 detail={"name": name, "from": before[name], "to": after[name]},
             )
     return after
+
+
+#: Switches a person turns on or off; each is off until they turn it on.
+#: `agent_approval`: an agent's quote of the user admits or replaces a rule at once, instead of
+#: leaving it in the review queue.
+SWITCHES = ("agent_approval",)
+
+
+def switches(cur: psycopg.Cursor) -> dict[str, bool]:
+    """Every switch and whether it is on."""
+    cur.execute("SELECT to_regclass('setting') IS NOT NULL AS present")
+    if not cur.fetchone()["present"]:
+        return dict.fromkeys(SWITCHES, False)
+    cur.execute("SELECT name, value FROM setting WHERE name = ANY(%s)", (list(SWITCHES),))
+    stored = {row["name"]: bool(row["value"]) for row in cur.fetchall()}
+    return {name: stored.get(name, False) for name in SWITCHES}
+
+
+def switch(cur: psycopg.Cursor, name: str) -> bool:
+    return switches(cur)[name]
+
+
+def set_switch(cur: psycopg.Cursor, name: str, on: bool, *, actor: str) -> dict[str, bool]:
+    if name not in SWITCHES:
+        raise MashuError(f"no such switch: {name}")
+    before = switch(cur, name)
+    cur.execute(
+        """
+        INSERT INTO setting (name, value, updated_by)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (name) DO UPDATE
+        SET value = EXCLUDED.value, updated_at = clock_timestamp(),
+            updated_by = EXCLUDED.updated_by
+        """,
+        (name, int(on), actor),
+    )
+    if before != on:
+        events.record(
+            cur, "setting_changed", actor, detail={"name": name, "from": before, "to": on}
+        )
+    return switches(cur)

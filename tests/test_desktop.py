@@ -809,3 +809,10 @@ def test_desktop_gui_ux_extensions(dsn):
     # limits.get populates used counts for every limit
     limits = ask(dsn, "limits.get")["result"]["limits"]
     assert all(row["used"] is not None for row in limits)
+
+
+def test_the_agent_approval_switch_is_off_until_turned_on(dsn):
+    assert ask(dsn, "approval.get")["result"] == {"agent_approval": False}
+    assert ask(dsn, "approval.set", agent_approval=True)["result"] == {"agent_approval": True}
+    assert ask(dsn, "approval.get")["result"] == {"agent_approval": True}
+    assert ask(dsn, "approval.set", agent_approval="yes")["ok"] is False

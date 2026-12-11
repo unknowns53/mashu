@@ -8,6 +8,7 @@ const work = {
   projectFilter: "",
   includeArchivedProjects: false,
   query: "",
+  revealed: "", // the task and search whose first match was last scrolled into view
   selected: null,
   panel: null, // "edit", "close", "add_ruling", "add_artifact", "add_folder", "supersede:<id>", "settle:<id>", "withdraw:<id>", "folder:<path>"
   creating: null, // "task" or "project" while the new form is shown
@@ -276,6 +277,38 @@ function renderWorkDetail() {
   }
   if (work.panel === "edit") return editTaskForm(target, row);
   target.replaceChildren(...taskDetail(row).filter(Boolean));
+  revealHits(target, `${work.selected}\n${work.query}`);
+}
+
+/**
+ * Whether one entry of the task holds what the search box asks for. The task's own id is left
+ * out: every entry carries it, and searching it means the task, not one entry in it.
+ */
+function entryHit(row) {
+  if (!work.query) return false;
+  const { task_id, ...own } = row;
+  return matches(work.query, ...Object.values(own));
+}
+
+/**
+ * Show where the search landed inside the task: a current-state field containing it is marked
+ * like a matching entry, folded entries holding a match open, and the first match scrolls into
+ * view once for each task and search, not again on every redraw while editing.
+ */
+function revealHits(target, key) {
+  if (!work.query) return;
+  const needle = work.query.toLowerCase();
+  for (const field of target.querySelectorAll("dl.fields dd")) {
+    if (field.textContent.toLowerCase().includes(needle)) field.classList.add("hit");
+  }
+  const hits = [...target.querySelectorAll(".hit")];
+  for (const node of hits) {
+    for (let up = node.parentElement; up && up !== target; up = up.parentElement) {
+      if (up.tagName === "DETAILS") up.open = true;
+    }
+  }
+  if (hits.length && work.revealed !== key) hits[0].scrollIntoView({ block: "center" });
+  work.revealed = key;
 }
 
 // ---------------------------------------------------------------- one task
@@ -376,7 +409,7 @@ function taskDetail(row) {
       ? section(
           t("work.checkpoints"),
           row.checkpoints.length,
-          entries(row.checkpoints, (item) => [`${day(item.created_at)} · ${who(item.created_by)}`, item.what_changed])
+          entries(row.checkpoints, (item) => [`${day(item.created_at)} · ${who(item.created_by)}`, item.what_changed], { hit: entryHit })
         )
       : null
   );
@@ -562,7 +595,7 @@ function rulingsSection(row) {
       item.ruling,
       [t("work.user_said"), item.user_said],
       inlinePanelFor(item),
-    ]),
+    ], { hit: entryHit }),
     settled.length
       ? h(
           "details",
@@ -576,7 +609,7 @@ function rulingsSection(row) {
               [t("work.user_said"), item.user_instruction],
               [t("work.settled_in"), item.settled_note ? `${item.settled_in} (${item.settled_note})` : item.settled_in],
             ],
-            { old: () => true }
+            { old: () => true, hit: entryHit }
           )
         )
       : null,
@@ -593,7 +626,7 @@ function rulingsSection(row) {
               [t("work.user_said"), item.user_instruction],
               [t("work.superseded_by"), reference(item.superseded_by, rulingTextById.get(item.superseded_by) || "", 60)],
             ],
-            { old: () => true }
+            { old: () => true, hit: entryHit }
           )
         )
       : null,
@@ -610,7 +643,7 @@ function rulingsSection(row) {
               [t("work.user_said"), item.user_instruction],
               [t("work.withdrawn_because"), item.withdrawn_because],
             ],
-            { old: () => true }
+            { old: () => true, hit: entryHit }
           )
         )
       : null
@@ -643,7 +676,7 @@ function artifactsSection(row) {
       ),
       tilde(item.locator),
       [null, item.label && tilde(item.label)],
-    ])
+    ], { hit: entryHit })
   );
 }
 
@@ -653,7 +686,7 @@ function decisionsSection(decisions) {
   const old = decisions.filter((item) => replaced.has(item.decision_id));
   const words = new Map(decisions.map((item) => [item.decision_id, item.decision]));
   const render = (item) => [
-    `${day(item.created_at)} · ${who(item.created_by)}`,
+    h("span", { class: "when meta" }, idTag(item.decision_id), " ", `${day(item.created_at)} · ${who(item.created_by)}`),
     item.decision,
     [t("work.attempt_reason"), item.reason],
     [t("work.replaces"), (item.supersedes_ids || []).map((id) => reference(id, words.get(id))).join("\n")],
@@ -662,14 +695,14 @@ function decisionsSection(decisions) {
   return section(
     t("work.decisions"),
     inForce.length,
-    entries(inForce.slice(0, DECISIONS_SHOWN), render),
-    rest.length ? h("details", { class: "more" }, h("summary", { text: `+ ${rest.length}` }), entries(rest, render)) : null,
+    entries(inForce.slice(0, DECISIONS_SHOWN), render, { hit: entryHit }),
+    rest.length ? h("details", { class: "more" }, h("summary", { text: `+ ${rest.length}` }), entries(rest, render, { hit: entryHit })) : null,
     old.length
       ? h(
           "details",
           { class: "more" },
           h("summary", { text: t("work.decisions_superseded", { n: old.length }) }),
-          entries(old, render, { old: () => true })
+          entries(old, render, { old: () => true, hit: entryHit })
         )
       : null
   );
@@ -677,7 +710,7 @@ function decisionsSection(decisions) {
 
 function attemptsSection(attempts) {
   const render = (item) => [
-    `${day(item.created_at)} · ${who(item.created_by)}`,
+    h("span", { class: "when meta" }, idTag(item.attempt_id), " ", `${day(item.created_at)} · ${who(item.created_by)}`),
     item.attempt,
     [t("work.attempt_result"), item.result],
     [t("work.attempt_reason"), item.reason],
@@ -688,9 +721,9 @@ function attemptsSection(attempts) {
   return section(
     t("work.attempts"),
     attempts.length,
-    entries(first, render),
+    entries(first, render, { hit: entryHit }),
     rest.length
-      ? h("details", { class: "more" }, h("summary", { text: `+ ${rest.length}` }), entries(rest, render))
+      ? h("details", { class: "more" }, h("summary", { text: `+ ${rest.length}` }), entries(rest, render, { hit: entryHit }))
       : null
   );
 }

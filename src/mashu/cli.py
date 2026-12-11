@@ -1162,6 +1162,32 @@ def cmd_review(args: argparse.Namespace) -> int:
     return review_ui.run(args.dsn, show_deferred=args.all)
 
 
+def cmd_approval(args: argparse.Namespace) -> int:
+    if args.state == "on":
+        # An agent can run this command too; a terminal and a typed answer are what it lacks,
+        # so turning approval over to agents stays the user's own act.
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise MashuError(
+                "turning agent approval on needs a terminal: run it yourself, or use the "
+                "Settings screen"
+            )
+        answer = input("Let agents add and replace rules on their quote of you? Type 'on': ")
+        if answer.strip() != "on":
+            print("agent approval unchanged")
+            return 1
+    with db.transaction(args.dsn) as cur:
+        if args.state is not None:
+            settings.set_switch(cur, "agent_approval", args.state == "on", actor=ACTOR)
+        on = settings.switch(cur, "agent_approval")
+    print(f"agent approval: {'on' if on else 'off'}")
+    print(
+        "  on: an agent's quote of you adds or replaces a rule at once"
+        if on
+        else "  off: rules agents add or replace wait in review until you admit them"
+    )
+    return 0
+
+
 def cmd_deliver(args: argparse.Namespace) -> int:
     if args.project and args.delivery == "always":
         raise MashuError(ALWAYS_TAKES_NO_PROJECT)
@@ -1732,6 +1758,7 @@ Managing durable rules:
   show                      Inspect one memory, candidate, or ledger row.
   retire / revise / deliver Withdraw, rewrite, or change delivery of a memory.
   guard                     Print the topic rules that apply before an action.
+  approval                  Whether agents add and replace rules without review.
   topic                     Group rules read only when one kind of work begins.
 
 Work state and routing:
@@ -2120,6 +2147,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--all", action="store_true", help="include the candidates that were put off"
     )
     review.set_defaults(func=cmd_review)
+
+    approval = _command(
+        sub,
+        "approval",
+        "whether an agent's quote of you adds or replaces a rule at once",
+        description=(
+            "Show or set agent approval. While it is off, a rule an agent adds or replaces "
+            "waits in review until you admit it; while it is on, the agent applies it at once, "
+            "quoting your words. Retiring, restoring, and moving a rule are applied by the "
+            "agent either way. Turning it on asks for confirmation in a terminal."
+        ),
+        examples=("mashu approval", "mashu approval on", "mashu approval off"),
+    )
+    approval.add_argument(
+        "state", nargs="?", choices=("on", "off"), help="leave it out to show the current state"
+    )
+    approval.set_defaults(func=cmd_approval)
 
     deliver = _command(
         sub,

@@ -33,7 +33,7 @@ Task は Project にまとめる。仕様書では、この二つを合わせて
 Memory の総量を小さく保つことが、本プロジェクト設計の意義の一つである。総量が小さいから全量を配信でき、「読むべきときに読まれない」問題を低減する。一方、届いた規則を agent が守らない失敗は残る。Mashu はそれを `violated_memory_id` で記録して数え、守らせたい規則は hook や validator のようなコードの強制へ移すことを先に考える。そのため、Memory ができる経路を次の三つに限定している。
 
 1. agent が事故を報告する。誤った作業が実行されたとき、agent は `pain_report` で、何が起きたかと、防ぐための規則を Ledger に書く。規則がまだ無ければ candidate（採用を待つ候補）ができ、User が review で採用か却下を決定する。
-2. User が会話の中で「覚えて」と言う。agent は `memory_admit` に本文を渡し、その場で Memory にする。指示の原文と会話の参照が、承認の出所として記録される。
+2. User が会話の中で「覚えて」と言う。agent は `memory_admit` に本文と指示の原文を渡す。既定では candidate ができるだけで、User が review で採用するまで Memory にはならない。agent が引いた原文と会話の参照は、candidate の根拠として review に表示される。デスクトップアプリの設定の「エージェントの承認」、TUI の Settings の Agent approval、`mashu approval on` のどれかでオンにすると、agent はその場で Memory にする。CLI でオンにするには端末での確認が要るので、agent が自分のシェルから打ってもオンにはならない。どのモデルに任せてよいかは User が判断する。
 3. User が直接登録する。CLI の `mashu remember`、デスクトップアプリ、TUI のどれかで登録すると、review を経由せずに Memory になる。
 
 `pain_report` が candidate を作らないケースもある。一つは、規則が既に届いていたのに遵守しなかった場合である。agent はその Memory を `violated_memory_id` で指し、Mashu はこれを配信の失敗の疑いとして記録する。もう一つは、Task の記録や、CLAUDE.md、skill に書いてあったのに使われなかった場合である。agent はその場所を `ignored_task_id` か `ignored_source` で指し、Mashu は新しい規則を作らずに件数だけを数える。件数は `mashu status` の `unused` の行に出る。いずれの場合も、規則の配信方法に問題があると考える。
@@ -241,8 +241,8 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 |---|---|
 | 判断待ち（Inbox） | candidate、Memory change proposal、close の提案を一覧に並べる。candidate の採用、却下、保留と文面の編集、proposal の適用、却下、取り下げ、close の提案の受け入れ。topic へ採用するときは、その場で新しい topic を作成できる |
 | メモリ（Memory） | active と retired の Memory、Temporary Context の一覧と検索。根拠と revision を表示する。直接の登録、本文と理由の編集、配信先の変更、retire と復元、Temporary Context との相互変換 |
-| 作業（Work） | active、dormant、closed の Task と Project。Task の作成、編集、lease（活動期限）の延長、close、reopen と、Project の作成、編集、削除、フォルダの追加と削除。Project は作成のときにフォルダも登録できる |
-| 設定（Settings） | 容量と最近の記録、Bootstrap preview、Topic と、どの Project にも属さない「無視するフォルダ」の編集、配信量の上限、migration の適用、表示の言語、バージョンと更新 |
+| 作業（Work） | active、dormant、closed の Task と Project。Task の作成、編集、lease（活動期限）の延長、close、reopen と、Project の作成、編集、削除、フォルダの追加と削除。Project は作成のときにフォルダも登録できる。検索欄に ruling や decision の ID（先頭の 8 桁でよい）か語を入れると、選んだ Task の詳細の中で当たった項目と Current State の欄に色が付き、畳まれた項目は開いて、最初に当たった項目まで表示が移る |
+| 設定（Settings） | 容量と最近の記録、Bootstrap preview、Topic と、どの Project にも属さない「無視するフォルダ」の編集、配信量の上限、エージェントの承認のオンオフ、migration の適用、表示の言語、バージョンと更新 |
 
 編集は、詳細の表示をその場で入力欄に変えて行う。⌘/Ctrl + Enter で保存し、Esc で取り消す。一覧は ↑↓ か j/k で移動し、/ で検索欄へ移る。retire した規則を書き戻す操作、似た Task がある中での Task の作成、削除、migration の適用は、理由や候補を見せて確認してから実行する。Bootstrap preview は入力したディレクトリで開くセッションに配信される内容を示し、TUI と同様に記録される。設定の「知識があったのに起きた失敗」は、メモリ、タスク、指示ファイルに知識があったのに起きた失敗を新しい順に並べ、知識があった場所と、同じ場所が名指された件数を示す。メモリとタスクはそこから開ける。ウィンドウを閉じてもトレイに残り、トレイのアイコンか、macOS では Dock のアイコンを押すと再び開く。終了するときはトレイのメニューの Quit を使う。設定の「起動」で「ログイン時に起動」にチェックを入れると、ログインのたびにアプリが起動する。表示の言語は日本語と英語を切り替えられる。CLI と TUI の文言は英語だけである。
 
@@ -455,11 +455,11 @@ MCP tool は 18 個存在する。引数と制限は各 tool の説明として�
 | Memory | `pain_report` | 事故を Ledger に記録し、必要なら candidate を作成する |
 | Memory | `memory_list` | Project の Memory を一覧する。`topic` を渡すと、その topic の本文と source を読む |
 | Memory | `memory_get` | Memory の本文、revision、根拠、retire の理由を読む |
-| Memory | `memory_admit` | User が残すよう求めた規則を採用する。本文を渡せば候補の作成と採用を一回で行う |
+| Memory | `memory_admit` | User が残すよう求めた規則を、指示の原文つきの candidate にする。「エージェントの承認」がオンなら、その場で採用する |
 | Memory | `memory_nominate` | agent 自身の置き換え案の後継を candidate として作成する |
 | Memory | `memory_change_propose` | agent 自身の変更案（retire、replace、restore、redeliver）を proposal として置く |
-| Memory | `memory_change_apply` | User が承認した proposal を適用する |
-| Memory | `memory_change_instructed` | User が指示した retire、置き換え、復帰を、提案から適用まで一回で実行する |
+| Memory | `memory_change_apply` | User が承認した proposal を適用する。「エージェントの承認」がオフなら置き換えの proposal は適用せず、User が review で適用する |
+| Memory | `memory_change_instructed` | User が指示した retire、置き換え、復帰を、提案から適用まで一回で実行する。置き換えは「エージェントの承認」がオフなら提案にとどめ、User が review で適用する |
 | Memory | `memory_redeliver` | User が指示した配信先の変更を、提案から適用まで一回で実行する |
 | Memory | `memory_change_withdraw` | 不要となった proposal を取り下げる |
 | Project State | `project_list` | Project、そのフォルダ、Task の件数を確認する |
@@ -591,7 +591,7 @@ uv run ruff format
 
 ### テスト
 
-テストは実際の PostgreSQL に対して実行し、テスト用の DB を実行ごとに作成する。DB の名前の既定は `mashu_test` で、`MASHU_TEST_DB` で変更可能。テストは一つの DB を共有し、各テストの前に TRUNCATE で空にする。追記のみの表の trigger を `session_replication_role = replica` で外すので、テストを実行する role には superuser の権限が必要である。
+テストは実際の PostgreSQL に対して実行し、テスト用の DB を実行ごとに作成する。DB の名前の既定は `mashu_test` で、`MASHU_TEST_DB` で変更可能。テストは一つの DB を共有し、各テストの前に DELETE で空にする。TRUNCATE はテーブルのファイルを作り直し、そのたびに PostgreSQL の checkpoint で fsync が増えるので使わない。追記のみの表の trigger を `session_replication_role = replica` で外すので、テストを実行する role には superuser の権限が必要である。
 
 main への push と pull request では、GitHub Actions の CI（`.github/workflows/ci.yml`）が ruff の検査とテストを実行する。テストは Ubuntu の Python 3.11 と 3.13、Windows の Python 3.13 で、それぞれ PostgreSQL 17 に対して実行される。
 
@@ -602,7 +602,7 @@ main への push と pull request では、GitHub Actions の CI（`.github/work
 - 不変条件は、MCP、service、DB のうち一か所でのみ確認する
 - 画面や CLI の文言ではなく、DB の状態を確認する
 
-実際の呼び出し元（MCP の tool、CLI、TUI、git hook）が作成しない入力や状態のテストは追加しない。TUI の見た目（列幅、カーソル位置、端末の高さ、ANSI の有無）やキーの移動だけを確認するテストも追加しない。
+実際の呼び出し元（MCP の tool、CLI、TUI、git hook）が作成しない入力や状態のテストは追加しない。TUI の見た目（列幅、カーソル位置、端末の高さ、ANSI の有無）やキーの移動だけを確認するテストも追加しない。DB を作るのは、conftest が実行の始めに用意する DB と、2 つの store を要する `admin merge-from` のテストの DB だけにする。1 回の作成で PostgreSQL の fsync が数百回発生するので、古いスキーマの DB の再現のように、テストのために DB を作るテストは追加しない。
 
 ### リリース
 

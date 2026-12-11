@@ -4,7 +4,6 @@ import asyncio
 import io
 import os
 import pathlib
-import shutil
 from collections.abc import Callable, Iterator
 from uuid import uuid4
 
@@ -12,8 +11,18 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from mashu import db, memories, memory_changes, nominations, projects, screen, server, tasks
-from mashu.migrate import migrate, migration_files
+from mashu import (
+    db,
+    memories,
+    memory_changes,
+    nominations,
+    projects,
+    screen,
+    server,
+    settings,
+    tasks,
+)
+from mashu.migrate import migrate
 
 TEST_DB = os.environ.get("MASHU_TEST_DB", "mashu_test")
 ADMIN_DSN = os.environ.get("MASHU_ADMIN_DSN", "dbname=postgres")
@@ -27,9 +36,9 @@ def fresh_database(name: str) -> str:
 
 
 def emptied(dsn: str) -> str:
-    """Delete every row but the migration record, history tables included."""
+    """Delete every row but the migration record, history tables included, and rewind ids."""
     with psycopg.connect(dsn, autocommit=True) as conn:
-        # A connection a test left open would hold the lock TRUNCATE waits for.
+        # A connection a test left open would hold locks the deletes wait for.
         conn.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
             "WHERE datname = current_database() AND pid <> pg_backend_pid()"
@@ -41,11 +50,16 @@ def emptied(dsn: str) -> str:
                 "WHERE schemaname = 'public' AND tablename <> 'schema_migration'"
             )
         ]
-        # The append-only triggers refuse TRUNCATE; replica mode skips them (superuser only).
+        # DELETE keeps each table's files, where TRUNCATE replaces them, and every replaced file
+        # costs PostgreSQL an fsync at the next checkpoint. Replica mode skips the append-only
+        # and foreign-key triggers, so the order does not matter (superuser only).
         conn.execute("SET session_replication_role = replica")
-        conn.execute(
-            "TRUNCATE " + ", ".join(f'"{name}"' for name in tables) + " RESTART IDENTITY CASCADE"
-        )
+        for name in tables:
+            conn.execute(f'DELETE FROM "{name}"')
+        for (sequence,) in conn.execute(
+            "SELECT format('%I', sequencename) FROM pg_sequences WHERE schemaname = 'public'"
+        ).fetchall():
+            conn.execute("SELECT setval(%s, 1, false)", (sequence,))
     return dsn
 
 
@@ -79,23 +93,10 @@ def dsn(own_database: str) -> str:
 
 
 @pytest.fixture
-def old_store(tmp_path: pathlib.Path) -> Iterator[Callable[[str], str]]:
-    """Build a database migrated only up to, not including, the named migration."""
-    name = f"{TEST_DB}_old"
-
-    def build(before: str) -> str:
-        old = tmp_path / "old-migrations"
-        old.mkdir()
-        for path in migration_files():
-            if path.name < before:
-                shutil.copy(path, old / path.name)
-        dsn = fresh_database(name)
-        migrate(dsn, old)
-        return dsn
-
-    yield build
-    with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+def approving(dsn: str) -> None:
+    """Agent approval turned on, so an agent's quote admits and replaces at once."""
+    with db.transaction(dsn) as cur:
+        settings.set_switch(cur, "agent_approval", True, actor="user")
 
 
 @pytest.fixture
