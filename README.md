@@ -33,7 +33,7 @@ Task は Project にまとめる。仕様書では、この二つを合わせて
 Memory の総量を小さく保つことが、本プロジェクト設計の意義の一つである。総量が小さいから全量を配信でき、「読むべきときに読まれない」問題を低減する。一方、届いた規則を agent が守らない失敗は残る。Mashu はそれを `violated_memory_id` で記録して数え、守らせたい規則は hook や validator のようなコードの強制へ移すことを先に考える。そのため、Memory ができる経路を次の三つに限定している。
 
 1. agent が事故を報告する。誤った作業が実行されたとき、agent は `pain_report` で、何が起きたかと、防ぐための規則を Ledger に書く。規則がまだ無ければ candidate（採用を待つ候補）ができ、User が review で採用か却下を決定する。
-2. User が会話の中で「覚えて」と言う。agent は `memory_admit` に本文と指示の原文を渡す。既定では candidate ができるだけで、User が review で採用するまで Memory にはならない。agent が引いた原文と会話の参照は、candidate の根拠として review に表示される。設定画面で「エージェントの承認」をオンにすると、agent はその場で Memory にする。どのモデルに任せてよいかは User が判断する。
+2. User が会話の中で「覚えて」と言う。agent は `memory_admit` に本文と指示の原文を渡す。既定では candidate ができるだけで、User が review で採用するまで Memory にはならない。agent が引いた原文と会話の参照は、candidate の根拠として review に表示される。デスクトップアプリの設定の「エージェントの承認」、TUI の Settings の Agent approval、`mashu approval on` のどれかでオンにすると、agent はその場で Memory にする。CLI でオンにするには端末での確認が要るので、agent が自分のシェルから打ってもオンにはならない。どのモデルに任せてよいかは User が判断する。
 3. User が直接登録する。CLI の `mashu remember`、デスクトップアプリ、TUI のどれかで登録すると、review を経由せずに Memory になる。
 
 `pain_report` が candidate を作らないケースもある。一つは、規則が既に届いていたのに遵守しなかった場合である。agent はその Memory を `violated_memory_id` で指し、Mashu はこれを配信の失敗の疑いとして記録する。もう一つは、Task の記録や、CLAUDE.md、skill に書いてあったのに使われなかった場合である。agent はその場所を `ignored_task_id` か `ignored_source` で指し、Mashu は新しい規則を作らずに件数だけを数える。件数は `mashu status` の `unused` の行に出る。いずれの場合も、規則の配信方法に問題があると考える。

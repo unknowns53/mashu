@@ -105,7 +105,7 @@ append-only の記録で、1 エントリが一度の痛みに対応する。
 1. `pain_report` の incident（自動生成）
 2. Agent が会話中の User の記録指示を運ぶ場合（`memory_admit` に本文と指示の短い原文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。`why` を添えると、その行の `what` に理由が残る。この先は次に述べる「エージェントの承認」で分かれる）
 
-**Agent が引いた User の原文だけで規則を足したり差し替えたりしてよいかは、User が設定画面の「エージェントの承認」（`setting` の `agent_approval`）で決める。既定はオフである。**サーバーは、会話中に本当にその指示があったかも、User がその場の注意でなく続く規則として残すつもりだったかも検証できない。Agent が User のその場の訂正を恒久規則と取り違えることもあり、MCP instructions の文面ではそれを止められない。どのモデルなら任せてよいかは Mashu ではなく User が判断するので、境界をスイッチとしてコードに置く。
+**Agent が引いた User の原文だけで規則を足したり差し替えたりしてよいかは、User が「エージェントの承認」（`setting` の `agent_approval`）で決める。既定はオフである。**切り替えはデスクトップアプリの設定、TUI の Settings、`mashu approval on|off` で行う。Agent も CLI を実行できるので、`mashu approval on` は標準入出力が端末であり、確認に `on` と打たれたときだけオンにする。オフにする向きは確認しない。サーバーは、会話中に本当にその指示があったかも、User がその場の注意でなく続く規則として残すつもりだったかも検証できない。Agent が User のその場の訂正を恒久規則と取り違えることもあり、MCP instructions の文面ではそれを止められない。どのモデルなら任せてよいかは Mashu ではなく User が判断するので、境界をスイッチとしてコードに置く。
 
 - オフのとき、`memory_admit` は候補を作るだけで採用しない。`ledger` の行の `what` には、理由の下に Agent が引いた原文と会話参照を入れ、review で読めるようにする。本文が既存の pending 候補と照合で一致すれば、その候補の evidence に足す。応答は候補が待ち行列にあることを告げ、User に「記憶した」と報告しないよう文面で指示する。delivery と topic は User が review で選ぶので、Agent が渡しても読まない。候補 ID を渡す採用は拒否する。`memory_change_instructed` の replace は提案を作るだけで適用せず、`memory_change_apply` も replace の提案を適用しない。
 - オンのとき、`memory_admit` は候補の作成と採用を同じ transaction で行い、1 回の呼び出しで完了する。replace も提案から適用まで 1 回で行う。
@@ -289,6 +289,7 @@ Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 | `mashu pain` | incident の手動記録（CLI から）。`--violated <id>` は守られなかった active Memory を、`--ignored-task <id>` は使われなかった state の Task を、`--ignored-source <file>` は使われなかった指示ファイルや skill を指す |
 | `mashu ledger` | `ledger` の閲覧 |
 | `mashu guard <action>` | guard の照会。action に結びついた topic の規則を表示し、規則があれば終了コード 2 を返す。PreToolUse フックが読み、呼び出しの文脈に足す。`--outcome same\|changed --topic <name>` は `guard_followed` を書く口で、今のフックは呼ばない |
+| `mashu approval [on\|off]` | エージェントの承認の表示と切り替え（User のみ）。オンにするには端末での確認が要る |
 | `mashu deliver <id> <delivery>` | delivery の変更。topic へは `--topic <name>` で移す。project へは届く Project ごとに `--project <name>` を繰り返し、挙げなかった Project には届かなくなる |
 | `mashu topic` | topic の一覧・作成・編集・削除（User のみ）。active な規則が無い topic だけを消せる。一度も使われていなければ削除し、retire された規則や提案が参照していれば archive する。`mashu topic show <name>` で規則の本文を読む。`--edit <name> --action <act>` で action に結びつけ、`--no-action` で外す。一覧と show は結びついた action を `before: <act>` と示す。`--source <path>`（`--add` / `--edit`）で原典を指し、`--source -` で外す |
 | `mashu project` / `mashu folder` | Project の一覧と cwd 対応表（User のみ作成）。`mashu project --remove <name>` は、active な記憶・route・open な Task・未完了の topic・有効な Temporary Context・pending の候補や提案が残る Project を、残っているものを示して拒否する。一度も使われていなければ削除し、過去の記録が参照していれば archive する。archive した Project は一覧から外れ、名前は再利用できない |

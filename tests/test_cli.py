@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from uuid import UUID, uuid4
 
 import pytest
@@ -695,3 +696,24 @@ def test_a_guard_outcome_without_its_topic_is_counted_under_the_actions_topic(ru
     with db.transaction(committing_dsn) as cur:
         counted = next(row for row in events.guard_outcomes(cur) if row["name"] == name)
     assert (counted["followed"], counted["changed"]) == (1, 1)
+
+
+def test_agent_approval_turns_on_only_from_a_terminal_and_off_from_anywhere(
+    dsn, capsys, monkeypatch
+):
+    assert cli.main(["--dsn", dsn, "approval"]) == 0
+    assert "agent approval: off" in capsys.readouterr().out
+
+    # Under pytest stdin is no terminal, as it is not for an agent's shell.
+    assert cli.main(["--dsn", dsn, "approval", "on"]) == 1
+    assert "needs a terminal" in capsys.readouterr().err
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "on")
+    assert cli.main(["--dsn", dsn, "approval", "on"]) == 0
+    assert "agent approval: on" in capsys.readouterr().out
+
+    monkeypatch.undo()
+    assert cli.main(["--dsn", dsn, "approval", "off"]) == 0
+    assert "agent approval: off" in capsys.readouterr().out

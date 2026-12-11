@@ -32,6 +32,7 @@ _TOP_ITEMS = (
     ("Topics", "rules read when one kind of work begins"),
     ("Routes", "directory trees mapped to projects or ignored"),
     ("Delivery limits", "how much a session receives and how large one entry may be"),
+    ("Agent approval", "whether an agent's quote of you adds or replaces a rule at once"),
     ("Schema/migrations", "database version and pending changes"),
 )
 
@@ -47,6 +48,7 @@ _HELP = """
   x            Projects, Topics, Routes: remove the selected one, after confirmation
   i            Routes: add an ignored path
   m            Schema/migrations: apply pending migrations, after confirmation
+  t            Agent approval: turn it on or off, after confirmation
   ← or Esc     go back one level
   ?            show this help
   q            quit Mashu
@@ -806,6 +808,42 @@ def _limits_page(dsn: str | None) -> None:
                 note = f"  {error}"
 
 
+_APPROVAL_TEXT = """\
+  While this is off, a rule an agent adds or replaces waits in the review queue
+  and takes effect only when you admit it. While it is on, the agent applies it
+  at once, quoting your words. Retiring, restoring, and moving a rule are applied
+  by the agent either way. Which models to trust with this is your call."""
+
+
+def _approval_page(dsn: str | None) -> None:
+    note = ""
+    while True:
+        with db.transaction(dsn) as cur:
+            on = settings.switch(cur, "agent_approval")
+        state = screen.success("on") if on else "off"
+        body = f"  Agent approval: {state}\n\n{_APPROVAL_TEXT}"
+        if note:
+            body += f"\n\n{note}"
+        keys = f"  t turn it {'off' if on else 'on'}   ← back   q quit   ? help"
+        screen.paint(f"{_title('Agent approval')}\n\n{body}\n\n{keys}")
+        key = screen.getkey()
+        note = ""
+        if key == "q":
+            raise screen.Quit()
+        if key == "left":
+            return
+        if key == "?":
+            _help()
+        elif key == "t":
+            wanted = not on
+            if not _confirm(f"turn agent approval {'on' if wanted else 'off'}?"):
+                note = "  agent approval unchanged"
+                continue
+            with db.transaction(dsn) as cur:
+                settings.set_switch(cur, "agent_approval", wanted, actor=ACTOR)
+            note = f"  agent approval is {'on' if wanted else 'off'}"
+
+
 def _schema_pending(dsn: str | None) -> list[str]:
     with db.transaction(dsn) as cur:
         return migration.pending(cur)
@@ -871,6 +909,7 @@ _PAGES: tuple[Callable[[str | None], str | None], ...] = (
     _topics_page,
     _routes_page,
     _limits_page,
+    _approval_page,
     _schema_page,
 )
 

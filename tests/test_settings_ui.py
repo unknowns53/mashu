@@ -213,3 +213,19 @@ def test_topic_page_creates_edits_and_removes_a_topic(dsn, monkeypatch):
     assert edited["trigger"] == "Before changing win rates or placement"
     assert (edited["project_id"], edited["action"]) == (None, "delegate")
     assert edited["source"] == "Projects/Game/Balance.md#Win rates"
+
+
+def test_agent_approval_is_turned_on_and_off_after_confirmation(dsn, monkeypatch):
+    from mashu import db, settings
+
+    getkeys(monkeypatch, "t", "t", "t", "left")
+    answers(monkeypatch, "n", "y", "y")
+
+    settings_ui._approval_page(dsn)
+
+    with db.transaction(dsn) as cur:
+        assert settings.switch(cur, "agent_approval") is False
+        cur.execute(
+            "SELECT detail FROM event_log WHERE event_type = 'setting_changed' ORDER BY event_id"
+        )
+        assert [row["detail"]["to"] for row in cur.fetchall()] == [True, False]
