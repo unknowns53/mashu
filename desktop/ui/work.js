@@ -1035,6 +1035,7 @@ page("work", {
   list: workList.list,
   selected: () => work.selected,
   pick: pickWork,
+  drawFromLast: true,
   async load() {
     if (!app.busy) workOrder.release();
     const before = listIds(workList.list);

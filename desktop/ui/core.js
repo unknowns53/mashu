@@ -223,7 +223,6 @@ function matches(query, ...values) {
 
 // ---------------------------------------------------------------- the store
 
-/** The result, or an Error whose `reply` carries the refusal's details (conflicts, candidates…). */
 /** How long a request may take before the page says it is still loading. */
 const LOADING_DELAY_MS = 300;
 
@@ -244,13 +243,64 @@ async function whileLoading(pending) {
   }
 }
 
+/**
+ * Requests made in one turn of the event loop, such as a page's Promise.all, go to the backend
+ * as one batch: it runs reads together, where one at a time they would each wait on the store.
+ */
+let queued = null;
+
+async function send(calls) {
+  if (calls.length === 1) {
+    const [{ op, args, resolve, reject }] = calls;
+    return whileLoading(invoke("backend", { op, args })).then(resolve, reject);
+  }
+  try {
+    const batch = calls.map(({ op, args }) => ({ op, args }));
+    const reply = await whileLoading(invoke("backend", { op: "batch", args: { calls: batch } }));
+    if (!reply.ok) throw new Error(reply.error || "refused");
+    reply.result.replies.forEach((each, index) => calls[index].resolve(each));
+  } catch (error) {
+    for (const each of calls) each.reject(error);
+  }
+}
+
+function request(op, args) {
+  return new Promise((resolve, reject) => {
+    if (!queued) {
+      queued = [];
+      queueMicrotask(() => {
+        const calls = queued;
+        queued = null;
+        send(calls);
+      });
+    }
+    queued.push({ op, args, resolve, reject });
+  });
+}
+
+/**
+ * The last result of each request, by operation and arguments. A page opened again is drawn
+ * from these at once and then read anew, so moving between pages does not wait on the store.
+ */
+const lastResults = new Map();
+/** Set while a page is drawn from lastResults; a request with no result there ends that pass. */
+let fromLast = false;
+class NotRemembered extends Error {}
+
+/** The result, or an Error whose `reply` carries the refusal's details (conflicts, candidates…). */
 async function call(op, args = {}) {
-  const reply = await whileLoading(invoke("backend", { op, args }));
+  const key = `${op} ${JSON.stringify(args)}`;
+  if (fromLast) {
+    if (!lastResults.has(key)) throw new NotRemembered(op);
+    return structuredClone(lastResults.get(key));
+  }
+  const reply = await request(op, args);
   if (!reply.ok) {
     const error = new Error(reply.error || "refused");
     error.reply = reply;
     throw error;
   }
+  lastResults.set(key, structuredClone(reply.result));
   return reply.result;
 }
 
@@ -577,7 +627,26 @@ async function show(name) {
     else item.removeAttribute("aria-current");
   }
   $("page").replaceChildren(app.pages.get(name).root);
+  await drawFromLast();
   await reload();
+}
+
+/**
+ * Draw the current page from the last results, if it allows that and they are all there.
+ * Remembered results resolve without leaving the microtask queue, so nothing else runs while
+ * fromLast is set.
+ */
+async function drawFromLast() {
+  const spec = app.pages.get(app.current);
+  if (!spec.drawFromLast) return;
+  fromLast = true;
+  try {
+    await spec.load();
+  } catch (error) {
+    if (!(error instanceof NotRemembered)) throw error;
+  } finally {
+    fromLast = false;
+  }
 }
 
 async function reload() {

@@ -612,6 +612,7 @@ page("inbox", {
   list: inboxList.list,
   selected: () => inbox.selected,
   pick: pickInbox,
+  drawFromLast: true,
   async load() {
     const before = listIds(inboxList.list);
     const [queue, changeList, active, dormant] = await Promise.all([

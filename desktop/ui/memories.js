@@ -1240,6 +1240,7 @@ page("memories", {
   list: memList.list,
   selected: () => mem.selected,
   pick: pickMemory,
+  drawFromLast: true,
   async load() {
     if (!app.busy) memOrder.release();
     const before = listIds(memList.list);
