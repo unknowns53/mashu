@@ -46,6 +46,8 @@ REFRESH_SECONDS = 30 * 24 * 3600
 FAILED_LOGIN_DELAY = 1.0
 
 MCP_PATH = "/mcp"
+STATIC_CLIENT = "static-token"
+CLIENT_NAME_LIMIT = 40
 
 
 class ConfigError(Exception):
@@ -245,7 +247,7 @@ class OwnerAuth:
         from mcp.server.auth.provider import AccessToken
 
         if self.static_token and hmac.compare_digest(token, self.static_token):
-            return AccessToken(token=token, client_id="static-token", scopes=[], subject="owner")
+            return AccessToken(token=token, client_id=STATIC_CLIENT, scopes=[], subject="owner")
         record = self.sealer.open("access", token)
         if record is None:
             return None
@@ -260,6 +262,21 @@ class OwnerAuth:
 
     async def revoke_token(self, token: Any) -> None:
         """Sealed tokens cannot be revoked one by one; rotating the secret revokes them all."""
+
+    def client_label(self) -> str | None:
+        """The name the calling client registered with, or `token` for the fixed bearer token."""
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        token = get_access_token()
+        if token is None:
+            return None
+        if token.client_id == STATIC_CLIENT:
+            return "token"
+        record = self.sealer.open("client", token.client_id)
+        name = str(((record or {}).get("info") or {}).get("client_name") or "")
+        # The name is the client's own words, so it is kept to one short printable line.
+        name = " ".join("".join(c for c in name if c.isprintable()).split())[:CLIENT_NAME_LIMIT]
+        return name or "unnamed client"
 
     def password_matches(self, attempt: str) -> bool:
         if not self.password:
@@ -382,6 +399,7 @@ def build_app(auth: OwnerAuth) -> Any:
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 
     mcp_server = server.build_server(
+        client_label=auth.client_label,
         auth_server_provider=auth,
         auth=AuthSettings(
             issuer_url=auth.public_url,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Annotated, Any, NotRequired
 from uuid import UUID, uuid4
@@ -47,6 +48,14 @@ from mashu.errors import (
 
 ACTOR_ENV_VAR = "MASHU_AGENT"
 DEFAULT_ACTOR = "agent"
+
+
+def _no_client() -> str | None:
+    return None
+
+
+#: The connected client's name, for a server several clients share; None names none.
+_client_label: Callable[[], str | None] = _no_client
 
 #: Claude Code truncates server instructions at 2 KB, so the most used guidance comes
 #: first and per-tool procedure lives in each tool's description instead.
@@ -255,8 +264,14 @@ _REVIEW_ONLY = (
 
 
 def actor() -> str:
-    """Return the identity configured for this MCP process."""
-    return os.environ.get(ACTOR_ENV_VAR) or DEFAULT_ACTOR
+    """Return the identity configured for this MCP process, with the calling client's name.
+
+    One remote server answers every client under one MASHU_AGENT, so the client it signed in
+    with is what tells later which records came from where.
+    """
+    name = os.environ.get(ACTOR_ENV_VAR) or DEFAULT_ACTOR
+    client = _client_label()
+    return f"{name} ({client})" if client else name
 
 
 def _instructed(
@@ -393,12 +408,16 @@ def _project(cur: Any, name: str | None) -> tuple[UUID | None, str | None, bool]
     return project_id, row["name"] if row else None, routed
 
 
-def build_server(**options: Any) -> Any:
+def build_server(client_label: Callable[[], str | None] | None = None, **options: Any) -> Any:
     """Build the MCP server used by an agent session.
 
-    `options` reach MCPServer as they are; the remote server passes its OAuth settings here.
+    `client_label` names the client of the request being answered, for actor(). `options`
+    reach MCPServer as they are; the remote server passes its OAuth settings here.
     """
     from mcp.server import MCPServer
+
+    global _client_label
+    _client_label = client_label or _no_client
 
     server = MCPServer(name="mashu", instructions=INSTRUCTIONS, **options)
     limits = _limits()

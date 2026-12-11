@@ -220,9 +220,9 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 | `MASHU_AUTH_SECRET` | 署名の鍵。32 バイト以上のランダムな値（`openssl rand -hex 32` など） |
 | `MASHU_LOGIN_PASSWORD` | OAuth のサインインを承認するパスワード |
 | `MASHU_HTTP_TOKEN` | 固定の bearer token。使わないなら設定しない |
-| `MASHU_AGENT` | 書き込みの記録に残る名前。`Dockerfile` の既定は `claude@cloud` |
+| `MASHU_AGENT` | 書き込みの記録に残る名前。`Dockerfile` の既定は `claude@cloud`。記録には接続したクライアントの名前が付く |
 
-書き込みは `MASHU_AGENT` の名前で記録されるので、手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシンを含めると、どのマシンから来た記録か区別できる。リモートのサーバーは Project のフォルダで起動しないので、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスなので、リモートだけで使うセッションでは動かない。CLAUDE.md に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節の行を置く。
+書き込みは `MASHU_AGENT` の名前に、OAuth で登録したクライアントの名前を付けて `claude@cloud (Claude)` のように記録される。`MASHU_HTTP_TOKEN` で接続したものは `claude@cloud (token)` になる。手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシンを含めると、どのマシンから来た記録か区別できる。リモートのサーバーは Project のフォルダで起動しないので、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスなので、リモートだけで使うセッションでは動かない。CLAUDE.md に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節の行を置く。
 
 ## 日々の使い方
 
