@@ -1,4 +1,5 @@
-// Memory: active rules, standing/expired temporary notes, topics, and retired rules.
+// Memory: active rules, standing/expired temporary notes, topics, retired rules, and the pains
+// that rules are made from.
 "use strict";
 
 const mem = {
@@ -6,13 +7,13 @@ const mem = {
   rows: [],
   topicCapacity: 800,
   query: "",
-  filters: { delivery: "", project: "", topic: "" },
+  filters: { delivery: "", project: "", topic: "", kind: "" },
   includeExpired: false,
   includeArchivedTopics: false,
   selected: null,
   detail: null,
   panel: null, // "edit", "temporary", "retire", "restore", "to_memory"
-  creating: null, // "memory", "temporary", or "topic" while the new form is shown
+  creating: null, // "memory", "temporary", "topic", or "pain" while the new form is shown
   prefillTemp: null, // optional { content, projects } when re-adding an expired temporary note
   contentLimit: null, // the Settings screen's limit on one memory body
 };
@@ -23,11 +24,12 @@ const memSeg = segmented(
     ["temporary", t("memory.view.temporary")],
     ["topics", t("memory.view.topics")],
     ["retired", t("memory.view.retired")],
+    ["ledger", t("memory.view.ledger")],
   ],
   mem.view,
   (view) => {
     mem.view = view;
-    mem.filters = { delivery: "", project: "", topic: "" };
+    mem.filters = { delivery: "", project: "", topic: "", kind: "" };
     mem.selected = null;
     mem.panel = null;
     mem.creating = null;
@@ -40,7 +42,7 @@ const memNew = button(
   () => {
     guardDirty(() => {
       mem.prefillTemp = null;
-      mem.creating = mem.view === "temporary" ? "temporary" : mem.view === "topics" ? "topic" : "memory";
+      mem.creating = { temporary: "temporary", topics: "topic", ledger: "pain" }[mem.view] || "memory";
       mem.panel = null;
       renderMemoryDetail();
     });
@@ -56,6 +58,7 @@ const memSort = sortControl("memories", () => {
 const memFilterDelivery = h("select", { "aria-label": t("filter.delivery") });
 const memFilterProject = h("select", { "aria-label": t("filter.project") });
 const memFilterTopic = h("select", { "aria-label": t("filter.topic") });
+const memFilterKind = h("select", { "aria-label": t("ledger.kind") });
 const memExpiredInput = h("input", {
   type: "checkbox",
   on: {
@@ -83,6 +86,7 @@ const memFilterRow = h(
   memFilterDelivery,
   memFilterProject,
   memFilterTopic,
+  memFilterKind,
   memExpiredCheck,
   memArchivedTopicsCheck
 );
@@ -91,7 +95,7 @@ const memFilterClear = button(
   t("filter.clear"),
   () => {
     mem.query = "";
-    mem.filters = { delivery: "", project: "", topic: "" };
+    mem.filters = { delivery: "", project: "", topic: "", kind: "" };
     const search = memList.pane.querySelector("[data-search]");
     if (search) search.value = "";
     mem.selected = keepSelection(shownMemories().map(memoryId), mem.selected);
@@ -116,12 +120,14 @@ function onMemoryFilterChange() {
     mem.filters.project = memFilterProject.value;
     mem.filters.topic = memFilterTopic.value;
   }
+  mem.filters.kind = memFilterKind.value;
   mem.selected = keepSelection(shownMemories().map(memoryId), mem.selected);
   loadMemoryDetail().catch(fail);
 }
 memFilterDelivery.addEventListener("change", onMemoryFilterChange);
 memFilterProject.addEventListener("change", onMemoryFilterChange);
 memFilterTopic.addEventListener("change", onMemoryFilterChange);
+memFilterKind.addEventListener("change", onMemoryFilterChange);
 
 function syncMemoryFilters() {
   const fillSelect = (select, options, current) => {
@@ -131,6 +137,29 @@ function syncMemoryFilters() {
   };
   memExpiredCheck.hidden = mem.view !== "temporary";
   memArchivedTopicsCheck.hidden = mem.view !== "topics";
+  memFilterKind.hidden = mem.view !== "ledger";
+
+  if (mem.view === "ledger") {
+    memFilterDelivery.hidden = true;
+    memFilterTopic.hidden = true;
+    mem.filters.delivery = "";
+    mem.filters.topic = "";
+    const kinds = [...new Set(mem.rows.map((row) => row.kind))];
+    mem.filters.kind = fillSelect(
+      memFilterKind,
+      [["", `${t("ledger.kind")}: ${t("common.all")}`], ...kinds.map((kind) => [kind, named("evidence.kind", kind)])],
+      mem.filters.kind
+    );
+    const projectNames = [...new Set(mem.rows.map((row) => row.project_name).filter(Boolean))].sort();
+    memFilterProject.hidden = !projectNames.length;
+    mem.filters.project = fillSelect(
+      memFilterProject,
+      [["", `${t("filter.project")}: ${t("common.all")}`], ...projectNames.map((name) => [name, name])],
+      mem.filters.project
+    );
+    memFilterRow.hidden = false;
+    return;
+  }
 
   if (mem.view === "temporary") {
     memFilterDelivery.hidden = true;
@@ -208,6 +237,9 @@ function syncMemoryFilters() {
 
 /** The keys each view sorts by: dates it has, and the kind that groups its rows. */
 function memorySortKeys() {
+  if (mem.view === "ledger") {
+    return [["created", t("sort.created")], ["kind", t("ledger.kind")]];
+  }
   if (mem.view === "temporary") {
     return [["created", t("sort.created")], ["until", t("sort.until")], ["kind", t("delivery.area")]];
   }
@@ -239,6 +271,7 @@ function memorySortValue(row, key) {
   if (key === "created") return row.created_at;
   if (key === "until") return row.expires_at;
   if (key === "kind") {
+    if (mem.view === "ledger") return named("evidence.kind", row.kind);
     if (mem.view === "temporary") return row.project_name || "";
     if (mem.view === "retired") return named("retire.kind", row.retirement_kind || "legacy");
     return `${["always", "project", "topic"].indexOf(row.delivery)} ${row.topic_name || row.project_name || ""}`;
@@ -266,6 +299,7 @@ const memDetail = detailPane();
 const memOrder = heldOrder();
 
 function memoryId(row) {
+  if (mem.view === "ledger") return row.ledger_id;
   if (mem.view === "temporary") return row.context_id;
   if (mem.view === "topics") return row.topic_id;
   return row.memory_id;
@@ -278,8 +312,13 @@ function memoryRow() {
 function shownMemories() {
   memSort.setKeys(memorySortKeys());
   syncMemoryFilters();
-  const { delivery, project, topic } = mem.filters;
+  const { delivery, project, topic, kind } = mem.filters;
   const found = mem.rows.filter((row) => {
+    if (mem.view === "ledger") {
+      if (kind && row.kind !== kind) return false;
+      if (project && row.project_name !== project) return false;
+      return matches(mem.query, row.ledger_id, row.what, row.prevention, row.project_name);
+    }
     if (mem.view === "temporary") {
       if (project === "__all" && (row.project_names || []).length) return false;
       if (project && project !== "__all" && !(row.project_names || []).includes(project)) return false;
@@ -295,10 +334,10 @@ function shownMemories() {
     if (topic && row.topic_name !== topic) return false;
     return matches(mem.query, memoryId(row), row.content, row.project_name, row.delivery, row.topic_name, row.retire_reason);
   });
-  const activeFilter = !!(mem.query || delivery || project || topic);
+  const activeFilter = !!(mem.query || delivery || project || topic || kind);
   memFilterMeta.hidden = !activeFilter;
   if (activeFilter) memFilterCount.textContent = t("common.items", { n: found.length, max: mem.rows.length });
-  const key = [mem.view, memSort.state.key, memSort.state.dir, mem.query, delivery, project, topic].join("\n");
+  const key = [mem.view, memSort.state.key, memSort.state.dir, mem.query, delivery, project, topic, kind].join("\n");
   return memOrder.place(sortRows(found, memSort.state, memorySortValue), memoryId, key);
 }
 
@@ -312,7 +351,7 @@ async function openMemory(memoryId, status) {
   mem.view = view;
   memSeg.select(view);
   mem.query = "";
-  mem.filters = { delivery: "", project: "", topic: "" };
+  mem.filters = { delivery: "", project: "", topic: "", kind: "" };
   memList.pane.querySelector("[data-search]").value = "";
   mem.selected = memoryId;
   mem.panel = null;
@@ -325,7 +364,7 @@ async function openTemporary(contextId) {
   mem.view = "temporary";
   memSeg.select("temporary");
   mem.query = "";
-  mem.filters = { delivery: "", project: "", topic: "" };
+  mem.filters = { delivery: "", project: "", topic: "", kind: "" };
   memList.pane.querySelector("[data-search]").value = "";
   mem.selected = contextId;
   mem.panel = null;
@@ -338,7 +377,7 @@ async function openTopicMemories(topicName) {
   mem.view = "active";
   memSeg.select("active");
   mem.query = "";
-  mem.filters = { delivery: "topic", project: "", topic: topicName };
+  mem.filters = { delivery: "topic", project: "", topic: topicName, kind: "" };
   memList.pane.querySelector("[data-search]").value = "";
   mem.selected = null;
   mem.panel = null;
@@ -351,7 +390,20 @@ async function openProjectMemories(projectName) {
   mem.view = "active";
   memSeg.select("active");
   mem.query = "";
-  mem.filters = { delivery: "", project: projectName, topic: "" };
+  mem.filters = { delivery: "", project: projectName, topic: "", kind: "" };
+  memList.pane.querySelector("[data-search]").value = "";
+  mem.selected = null;
+  mem.panel = null;
+  mem.creating = null;
+  await show("memories");
+}
+
+/** Open the pains recorded, such as from the count on the Settings status page. */
+async function openLedger() {
+  mem.view = "ledger";
+  memSeg.select("ledger");
+  mem.query = "";
+  mem.filters = { delivery: "", project: "", topic: "", kind: "" };
   memList.pane.querySelector("[data-search]").value = "";
   mem.selected = null;
   mem.panel = null;
@@ -363,7 +415,7 @@ async function openTopics() {
   mem.view = "topics";
   memSeg.select("topics");
   mem.query = "";
-  mem.filters = { delivery: "", project: "", topic: "" };
+  mem.filters = { delivery: "", project: "", topic: "", kind: "" };
   memList.pane.querySelector("[data-search]").value = "";
   mem.selected = null;
   mem.panel = null;
@@ -419,14 +471,20 @@ function sortedDay(row) {
 
 function renderMemoryList() {
   const rows = shownMemories();
-  memNew.title =
-    mem.view === "temporary" ? t("memory.temporary_new") : mem.view === "topics" ? t("topic.new") : t("memory.new");
+  memNew.title = { temporary: t("memory.temporary_new"), topics: t("topic.new"), ledger: t("pain.new") }[mem.view] || t("memory.new");
   memNew.hidden = mem.view === "retired";
   fillList(
     memList.list,
     [
       {
         rows: rows.map((row) => {
+          if (mem.view === "ledger") {
+            return {
+              id: row.ledger_id,
+              primary: ledgerText(row),
+              secondary: [named("evidence.kind", row.kind), row.project_name, day(row.created_at)],
+            };
+          }
           if (mem.view === "temporary") {
             return {
               id: row.context_id,
@@ -480,6 +538,7 @@ function renderMemoryDetail() {
   if (mem.creating === "memory") return newMemoryForm(target);
   if (mem.creating === "temporary") return newTemporaryForm(target);
   if (mem.creating === "topic") return topicForm(target, null);
+  if (mem.creating === "pain") return painForm(target);
   const row = memoryRow();
   if (!row) {
     target.replaceChildren(h("p", { class: "placeholder", text: mem.rows.length ? t("common.nothing_selected") : "" }));
@@ -488,6 +547,10 @@ function renderMemoryDetail() {
   if (mem.view === "topics") {
     if (mem.panel === "edit") return topicForm(target, row);
     target.replaceChildren(...topicDetail(row));
+    return;
+  }
+  if (mem.view === "ledger") {
+    target.replaceChildren(...ledgerDetail(row));
     return;
   }
   const nodes = mem.view === "temporary" ? temporaryDetail(row) : memoryDetail(mem.detail || row);
@@ -1076,6 +1139,100 @@ function newTemporaryForm(target) {
     .catch(fail);
 }
 
+// ---------------------------------------------------------------- pains
+
+/** What a pain says happened; a row that only records who wrote a rule says that instead. */
+function ledgerText(row) {
+  const fixed = RECORDING_KINDS.includes(row.kind) ? fixedAccount(row.what) : null;
+  return fixed ? t(`evidence.text.${fixed}`) : row.what;
+}
+
+function ledgerDetail(row) {
+  const fixed = RECORDING_KINDS.includes(row.kind) ? fixedAccount(row.what) : null;
+  // Lines after a fixed account carry the user's words as an agent quoted them.
+  const quoted = fixed ? String(row.what).split("\n").slice(1).join("\n") : "";
+  return [
+    meta(idTag(row.ledger_id), named("evidence.kind", row.kind), row.project_name, t("memory.created", { when: day(row.created_at), who: who(row.created_by) })),
+    h("p", { class: "rule-text", text: ledgerText(row) }),
+    fieldList([
+      [t("evidence.quoted"), quoted],
+      [fixed ? t("memory.rule") : t("evidence.prevention"), row.prevention],
+    ]),
+  ];
+}
+
+function painForm(target) {
+  target.replaceChildren();
+  Promise.all([
+    loadChoices(),
+    call("work.tasks", { activity: "active" }),
+    call("work.tasks", { activity: "dormant" }),
+    call("memory.list", { view: "active" }),
+  ])
+    .then(([choices, activeTasks, dormantTasks, activeMemories]) => {
+      const openTasks = [...activeTasks.tasks, ...dormantTasks.tasks];
+      const taskOpts = [["", t("common.none")], ...openTasks.map((row) => [row.task.task_id, `${row.task.name} (${row.task.project_name})`])];
+      const memOpts = [["", t("common.none")], ...activeMemories.rows.map((row) => [row.memory_id, `${short(row.memory_id)} ${excerpt(row.content, 60)}`])];
+      const close = () => {
+        mem.creating = null;
+        renderMemoryDetail();
+      };
+      target.replaceChildren(
+        form({
+          title: t("pain.new"),
+          fields: [
+            { name: "what", label: t("pain.what"), kind: "area", rows: 3 },
+            { name: "prevention", label: t("pain.prevention"), kind: "area", rows: 2, max: mem.contentLimit },
+            { name: "project", label: t("pain.project"), kind: "select", options: projectOptions(choices, t("common.none")), value: mem.filters.project },
+            {
+              name: "prevention_kind",
+              label: t("pain.prevention_kind"),
+              kind: "radio",
+              options: [
+                ["rule", t("pain.kind.rule")],
+                ["work", t("pain.kind.work")],
+              ],
+              value: "rule",
+            },
+            { name: "task_id", label: t("pain.task"), kind: "select", options: taskOpts, value: "", show: (values) => values.prevention_kind === "work" },
+            {
+              kind: "group",
+              label: t("pain.existing_knowledge"),
+              fields: [
+                { name: "violated_memory_id", label: t("pain.violated"), kind: "select", options: memOpts, value: "" },
+                { name: "ignored_task_id", label: t("pain.ignored_task"), kind: "select", options: taskOpts, value: "" },
+                { name: "ignored_source", label: t("pain.ignored_source"), value: "", hint: t("pain.ignored_source_hint") },
+              ],
+            },
+          ],
+          submit: t("common.add"),
+          onCancel: close,
+          onSubmit: (values) =>
+            act(async () => {
+              const result = await call("pain.report", {
+                what: values.what,
+                prevention: values.prevention,
+                project: values.project || null,
+                prevention_kind: values.prevention_kind,
+                task_id: values.prevention_kind === "work" ? values.task_id || null : null,
+                violated_memory_id: values.violated_memory_id || null,
+                ignored_task_id: values.ignored_task_id || null,
+                ignored_source: values.ignored_source || null,
+              });
+              mem.creating = null;
+              if (result.delivery_suspect) return t("pain.delivery_suspect");
+              if (result.ignored_task_id || result.ignored_source) return t("pain.knowledge_unused");
+              if (result.prevention_kind === "work" && result.filed_task) return { message: t("pain.work_filed"), kind: "ok" };
+              if (result.nomination_existing) return { message: t("pain.candidate_joined"), kind: "ok" };
+              if (result.nomination) return { message: t("pain.candidate_created"), kind: "ok" };
+              return "";
+            }, t("pain.reported")),
+        })
+      );
+    })
+    .catch(fail);
+}
+
 page("memories", {
   nav: "nav.memories",
   icon: "rules",
@@ -1090,6 +1247,10 @@ page("memories", {
       const listed = await call("topic.list", { include_archived: mem.includeArchivedTopics });
       mem.rows = listed.topics;
       mem.topicCapacity = listed.capacity;
+    } else if (mem.view === "ledger") {
+      const listed = await call("ledger.list", { limit: 500 });
+      mem.rows = listed.entries;
+      mem.contentLimit = listed.content_limit;
     } else {
       const listed = await call("memory.list", {
         view: mem.view,
@@ -1104,7 +1265,7 @@ page("memories", {
   keys: {
     e: () => {
       const row = memoryRow();
-      if (!row || mem.view === "retired") return;
+      if (!row || mem.view === "retired" || mem.view === "ledger") return;
       if (mem.view === "topics" && row.archived_at) return;
       if (mem.view === "temporary" && row.expired) return;
       memTogglePanel("edit");
