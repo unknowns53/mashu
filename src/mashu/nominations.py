@@ -17,6 +17,8 @@ KINDS = ("incident", "rederivation", "user_explicit", "proposed")
 #: What the ledger records when an agent carries an instruction in (5.1).
 CLAIMED_WHAT = "a user instruction carried by an agent, waiting for the user's own admission"
 PROPOSED_WHAT = "a successor an agent drafted for its own replace proposal, not a user instruction"
+#: The line under the reason that holds the user's words as the agent quoted them.
+QUOTE_PREFIX = "the user's words as the agent quoted them: "
 
 #: What an agent is told when the instruction it carries repeats something already withdrawn.
 _TOMBSTONE_NOTE = (
@@ -668,7 +670,7 @@ def file_instructed(
     instruction = (approval.get("instruction") or "").strip()
     if not instruction:
         raise MashuError("instruction needs the user's words that asked for this rule")
-    claim = f"the user's words as the agent quoted them: {instruction}"
+    claim = f"{QUOTE_PREFIX}{instruction}"
     if approval.get("conversation_ref"):
         claim += f" ({approval['conversation_ref']})"
     nominated = _nominate(

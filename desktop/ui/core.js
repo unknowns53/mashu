@@ -846,7 +846,7 @@ function fieldList(pairs, { showEmpty = false } = {}) {
 }
 
 /** A list of entries, each rendered as [when, text, ...notesOrNodes]. */
-function entries(rows, render, { empty = t("common.none"), old } = {}) {
+function entries(rows, render, { empty = t("common.none"), old, hit } = {}) {
   if (!rows || !rows.length) return h("p", { class: "empty-note", text: empty });
   return h(
     "ul",
@@ -855,7 +855,7 @@ function entries(rows, render, { empty = t("common.none"), old } = {}) {
       const [whenText, text, ...notes] = render(row);
       return h(
         "li",
-        { class: `entry${old && old(row) ? " old" : ""}` },
+        { class: `entry${old && old(row) ? " old" : ""}${hit && hit(row) ? " hit" : ""}` },
         whenText ? (whenText instanceof Node ? whenText : h("div", { class: "when", text: whenText })) : null,
         text ? h("div", { class: "text", text }) : null,
         notes.map((entry) => {
@@ -875,15 +875,19 @@ const RECORDING_KINDS = ["explicit", "claimed", "proposed"];
 
 /**
  * Evidence rows. A row that records who wrote the rule shows the reason written with it, or
- * one line saying who wrote it when no reason was; its prevention is only the body as first
- * written, which the revisions already show.
+ * one line saying who wrote it when no reason was, followed by any quote of the user's words;
+ * its prevention is only the body as first written, which the revisions already show.
  */
 function evidenceEntries(rows) {
   return entries(rows, (row) => {
     const id = row.ledger_id && short(row.ledger_id);
     if (RECORDING_KINDS.includes(row.kind)) {
       const fixed = fixedAccount(row.what);
-      if (fixed) return [[id, day(row.created_at)].filter(Boolean).join(" · "), t(`evidence.text.${fixed}`)];
+      if (fixed) {
+        // Lines after the fixed account carry the user's words as the agent quoted them.
+        const quoted = String(row.what).split("\n").slice(1).join("\n");
+        return [[id, day(row.created_at)].filter(Boolean).join(" · "), t(`evidence.text.${fixed}`), [null, quoted]];
+      }
       return [[named("evidence.kind", row.kind), id, day(row.created_at)].filter(Boolean).join(" · "), row.what];
     }
     return [
