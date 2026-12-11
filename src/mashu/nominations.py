@@ -9,7 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from mashu import approvals, capacity, config, events, match, redact, settings, topics
+from mashu import approvals, capacity, config, db, events, match, redact, settings, topics
 from mashu.errors import MashuError, RefusedError
 
 KINDS = ("incident", "rederivation", "user_explicit", "proposed")
@@ -602,8 +602,7 @@ def admit(
     elif exclude_memory_id is not None and delivery == "project":
         # A successor in its predecessor's home project keeps reaching the projects it reached;
         # capacity.check_admission above weighed it there.
-        cur.execute("SELECT to_regclass('memory_project') IS NOT NULL AS present")
-        if cur.fetchone()["present"]:
+        if db.has_table(cur, "memory_project"):
             cur.execute(
                 """
                 INSERT INTO memory_project (memory_id, project_id, created_by)

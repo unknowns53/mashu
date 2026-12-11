@@ -6,8 +6,10 @@ import os
 import pathlib
 import threading
 import time
-from collections.abc import Iterator
+import weakref
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
@@ -82,18 +84,27 @@ class KeptConnection:
                 conn = None
         if conn is None:
             conn = psycopg.connect(target, row_factory=dict_row, autocommit=True)
+            # Reads then run as single statements PostgreSQL refuses to write in, with no BEGIN
+            # and COMMIT of their own: two round trips each against a distant store. A write
+            # opens its transaction as READ WRITE.
+            conn.execute("SET default_transaction_read_only = on")
             self._conn, self._target = conn, target
+            _kept_tables[conn] = set()
         return conn
 
     @contextmanager
     def transaction(self, *, read_only: bool = False) -> Iterator[psycopg.Cursor]:
+        """A transaction, or for a read, statements that each see the store as it is then."""
         with self._lock:
             conn = self._live()
+            conn.read_only = False
             try:
-                with conn.transaction(), conn.cursor() as cur:
-                    if read_only:
-                        cur.execute("SET TRANSACTION READ ONLY")
-                    yield cur
+                if read_only:
+                    with conn.cursor() as cur:
+                        yield cur
+                else:
+                    with conn.transaction(), conn.cursor() as cur:
+                        yield cur
             finally:
                 self._used = time.monotonic()
 
@@ -102,6 +113,43 @@ class KeptConnection:
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
+
+
+#: Tables each kept connection has seen present. A table is not dropped from a store in use,
+#: so a kept connection asks once; any other connection asks every time, as tests drop
+#: tables to stand in for a store whose migration is pending.
+_kept_tables: weakref.WeakKeyDictionary[psycopg.Connection, set[str]] = weakref.WeakKeyDictionary()
+
+
+def has_table(cur: psycopg.Cursor, name: str) -> bool:
+    """Whether the store has this table yet: one built before its migration answers without it."""
+    seen = _kept_tables.get(cur.connection)
+    if seen is not None and name in seen:
+        return True
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS present", (name,))
+    present = bool(cur.fetchone()["present"])
+    if present and seen is not None:
+        seen.add(name)
+    return present
+
+
+def fetch_each(
+    cur: psycopg.Cursor, queries: Sequence[str | tuple[str, Any]]
+) -> list[list[dict[str, Any]]]:
+    """The rows of several independent queries, sent together in one round trip."""
+    conn = cur.connection
+    cursors = [conn.cursor(row_factory=dict_row) for _ in queries]
+    try:
+        with conn.pipeline():
+            for each, query in zip(cursors, queries, strict=True):
+                if isinstance(query, tuple):
+                    each.execute(*query)
+                else:
+                    each.execute(query)
+        return [each.fetchall() for each in cursors]
+    finally:
+        for each in cursors:
+            each.close()
 
 
 #: The connection this process keeps, once `keep_connection` has been called.
@@ -138,6 +186,7 @@ def read_only(conninfo: str | None = None) -> Iterator[psycopg.Cursor]:
         with _kept.transaction(read_only=True) as cur:
             yield cur
         return
-    with connect(conninfo) as conn, conn.transaction(), conn.cursor() as cur:
-        cur.execute("SET TRANSACTION READ ONLY")
-        yield cur
+    with connect(conninfo) as conn:
+        conn.read_only = True
+        with conn.transaction(), conn.cursor() as cur:
+            yield cur

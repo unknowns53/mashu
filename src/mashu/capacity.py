@@ -12,7 +12,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import settings
+from mashu import db, settings
 from mashu.errors import MashuError
 from mashu.tokens import ROW_OVERHEAD, pushed_cost
 
@@ -36,8 +36,7 @@ _NO_ALSO = "'{}'::uuid[]"
 
 
 def _has_other_projects(cur: psycopg.Cursor) -> bool:
-    cur.execute("SELECT to_regclass('memory_project') IS NOT NULL AS present")
-    return cur.fetchone()["present"]
+    return db.has_table(cur, "memory_project")
 
 
 _TOPICS = """
@@ -74,10 +73,10 @@ class _Opening:
 
 
 def _opening(cur: psycopg.Cursor) -> _Opening:
-    cur.execute(_PUSHED.format(also=_ALSO if _has_other_projects(cur) else _NO_ALSO))
-    rows = tuple(cur.fetchall())
-    cur.execute(_TOPICS)
-    return _Opening(rows=rows, topics={row["topic_id"]: row for row in cur.fetchall()})
+    rows, topics = db.fetch_each(
+        cur, [_PUSHED.format(also=_ALSO if _has_other_projects(cur) else _NO_ALSO), _TOPICS]
+    )
+    return _Opening(rows=tuple(rows), topics={row["topic_id"]: row for row in topics})
 
 
 def _measure(opening: _Opening) -> dict[str, Any]:

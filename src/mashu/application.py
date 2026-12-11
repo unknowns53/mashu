@@ -11,6 +11,7 @@ import psycopg
 from mashu import (
     bootstrap,
     capacity,
+    db,
     memories,
     migrate,
     nominations,
@@ -277,47 +278,41 @@ def missed_knowledge(cur: psycopg.Cursor) -> list[dict[str, Any]]:
 def status_snapshot(cur: psycopg.Cursor) -> StatusSnapshot:
     """Collect the store health numbers used by both status views."""
     schema_pending = tuple(migrate.pending(cur))
-    cur.execute(
-        "SELECT delivery, count(*) AS n FROM memory "
-        "WHERE status = 'active' GROUP BY delivery ORDER BY delivery"
-    )
-    memory_counts = {row["delivery"]: row["n"] for row in cur.fetchall()}
-    memory_totals = capacity.bootstrap_totals(cur)
-    state_totals = tasks.pushed_totals(cur)
-    temporary_totals = temporary.pushed_totals(cur)
-    cur.execute(
-        "SELECT count(*) FILTER (WHERE deferred_at IS NULL) AS ready, "
-        "count(*) FILTER (WHERE deferred_at IS NOT NULL) AS deferred "
-        f"FROM nomination n WHERE {nominations.QUEUED}"
-    )
-    pending = cur.fetchone()
-    cur.execute("SELECT count(*) AS n FROM ledger WHERE created_at >= now() - interval '30 days'")
-    ledger_30d = cur.fetchone()["n"]
-    cur.execute(
-        f"""
+    by_delivery, pending, ledger, routes, unused, task_counts = db.fetch_each(
+        cur,
+        [
+            "SELECT delivery, count(*) AS n FROM memory "
+            "WHERE status = 'active' GROUP BY delivery ORDER BY delivery",
+            "SELECT count(*) FILTER (WHERE deferred_at IS NULL) AS ready, "
+            "count(*) FILTER (WHERE deferred_at IS NOT NULL) AS deferred "
+            f"FROM nomination n WHERE {nominations.QUEUED}",
+            "SELECT count(*) AS n FROM ledger WHERE created_at >= now() - interval '30 days'",
+            f"""
         SELECT {FAILURE_ROUTE_SQL} AS route, count(*) AS n
         FROM event_log
         WHERE event_type = 'delivery_failure_suspected'
           AND created_at >= now() - interval '30 days'
         GROUP BY 1
-        """
+        """,
+            "SELECT count(*) AS n FROM event_log WHERE event_type = 'knowledge_unused' "
+            "AND created_at >= now() - interval '30 days'",
+            "SELECT count(*) FILTER (WHERE status = 'open' AND now() <= active_until) AS active, "
+            "count(*) FILTER (WHERE status = 'open' AND now() > active_until) AS dormant, "
+            "count(*) FILTER (WHERE status = 'closed') AS closed FROM task",
+        ],
     )
-    by_route = {row["route"]: row["n"] for row in cur.fetchall()}
+    memory_counts = {row["delivery"]: row["n"] for row in by_delivery}
+    pending, task_counts = pending[0], task_counts[0]
+    ledger_30d = ledger[0]["n"]
+    by_route = {row["route"]: row["n"] for row in routes}
     delivery_failures = sum(by_route.values())
-    cur.execute(
-        "SELECT count(*) AS n FROM event_log WHERE event_type = 'knowledge_unused' "
-        "AND created_at >= now() - interval '30 days'"
-    )
-    knowledge_unused = cur.fetchone()["n"]
+    knowledge_unused = unused[0]["n"]
+    memory_totals = capacity.bootstrap_totals(cur)
+    state_totals = tasks.pushed_totals(cur)
+    temporary_totals = temporary.pushed_totals(cur)
     project_rows = projects.list_projects(cur)
     topic_rows = topics.list_topics(cur)
     heaviest = max(topic_rows, key=lambda row: row["body_tokens"], default=None)
-    cur.execute(
-        "SELECT count(*) FILTER (WHERE status = 'open' AND now() <= active_until) AS active, "
-        "count(*) FILTER (WHERE status = 'open' AND now() > active_until) AS dormant, "
-        "count(*) FILTER (WHERE status = 'closed') AS closed FROM task"
-    )
-    task_counts = cur.fetchone()
     return StatusSnapshot(
         schema_pending=schema_pending,
         memory_counts=memory_counts,
@@ -347,20 +342,16 @@ def status_snapshot(cur: psycopg.Cursor) -> StatusSnapshot:
 
 def dashboard_counts(cur: psycopg.Cursor) -> dict[str, int]:
     """The counts the home screens summarise the store with."""
-    cur.execute(
-        f"""
+    review, changes, task, memory, temporary_rows, project_rows, routes = db.fetch_each(
+        cur,
+        [
+            f"""
         SELECT count(*) FILTER (WHERE deferred_at IS NULL) AS ready,
                count(*) FILTER (WHERE deferred_at IS NOT NULL) AS deferred
         FROM nomination n WHERE {nominations.QUEUED}
-        """
-    )
-    review = cur.fetchone()
-
-    cur.execute("SELECT count(*) AS n FROM memory_change WHERE status = 'pending'")
-    memory_change_count = cur.fetchone()["n"]
-
-    cur.execute(
-        """
+        """,
+            "SELECT count(*) AS n FROM memory_change WHERE status = 'pending'",
+            """
         SELECT count(*) FILTER (
                    WHERE t.status = 'open' AND now() <= t.active_until
                ) AS active,
@@ -371,22 +362,20 @@ def dashboard_counts(cur: psycopg.Cursor) -> dict[str, int]:
                count(cp.task_id) FILTER (WHERE t.status = 'open') AS proposals
         FROM task t
         LEFT JOIN task_close_proposal cp ON cp.task_id = t.task_id
-        """
+        """,
+            "SELECT count(*) FILTER (WHERE status = 'active') AS active, "
+            "count(*) FILTER (WHERE status = 'retired') AS retired FROM memory",
+            "SELECT count(*) AS n FROM temporary_context WHERE expires_at > now()",
+            # Whole rows, so a store without archived_at (before 0021) still counts.
+            "SELECT * FROM project",
+            "SELECT count(*) AS n FROM route",
+        ],
     )
-    task = cur.fetchone()
-
-    cur.execute(
-        "SELECT count(*) FILTER (WHERE status = 'active') AS active, "
-        "count(*) FILTER (WHERE status = 'retired') AS retired FROM memory"
-    )
-    memory = cur.fetchone()
-    cur.execute("SELECT count(*) AS n FROM temporary_context WHERE expires_at > now()")
-    temporary_contexts = cur.fetchone()["n"]
-    # Read whole rows so a store without archived_at (before 0021) still counts.
-    cur.execute("SELECT * FROM project")
-    project_count = sum(1 for row in cur.fetchall() if not row.get("archived_at"))
-    cur.execute("SELECT count(*) AS n FROM route")
-    route_count = cur.fetchone()["n"]
+    review, task, memory = review[0], task[0], memory[0]
+    memory_change_count = changes[0]["n"]
+    temporary_contexts = temporary_rows[0]["n"]
+    project_count = sum(1 for row in project_rows if not row.get("archived_at"))
+    route_count = routes[0]["n"]
 
     return {
         "review_ready": review["ready"],

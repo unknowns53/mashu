@@ -8,7 +8,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import capacity, config, events, match, nominations, redact, settings, topics
+from mashu import capacity, config, db, events, match, nominations, redact, settings, topics
 from mashu.errors import (
     MalformedRequestError,
     MashuError,
@@ -157,8 +157,7 @@ PROJECT_NAMES = """
 
 def _has_other_projects(cur: psycopg.Cursor) -> bool:
     # Bootstrap runs from the SessionStart hook, so a store without the table must still answer.
-    cur.execute("SELECT to_regclass('memory_project') IS NOT NULL AS present")
-    return cur.fetchone()["present"]
+    return db.has_table(cur, "memory_project")
 
 
 def other_projects(cur: psycopg.Cursor, memory_id: UUID) -> list[UUID]:
