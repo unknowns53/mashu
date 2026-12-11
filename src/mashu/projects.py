@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import capacity, events, redact, routing
+from mashu import capacity, db, events, redact, routing
 from mashu.errors import MashuError
 
 
@@ -243,11 +243,11 @@ def remove_project(cur: psycopg.Cursor, project_id: UUID, *, actor: str) -> dict
 
 def list_projects(cur: psycopg.Cursor, *, include_archived: bool = False) -> list[dict[str, Any]]:
     """Every project not archived, with what it currently holds and what it costs to open."""
-    cur.execute("SELECT * FROM project ORDER BY name")
-    rows = [row for row in cur.fetchall() if include_archived or not row.get("archived_at")]
-
-    cur.execute(
-        """
+    project_rows, reached, tallies, routes = db.fetch_each(
+        cur,
+        [
+            "SELECT * FROM project ORDER BY name",
+            """
         SELECT project_id, count(DISTINCT memory_id) AS n FROM (
             SELECT project_id, memory_id FROM memory
             WHERE status = 'active' AND project_id IS NOT NULL
@@ -257,23 +257,23 @@ def list_projects(cur: psycopg.Cursor, *, include_archived: bool = False) -> lis
             WHERE m.status = 'active'
         ) reached
         GROUP BY project_id
-        """
-    )
-    active = {row["project_id"]: row["n"] for row in cur.fetchall()}
-    pushed = capacity.bootstrap_totals(cur)["projects"]
-    cur.execute(
-        """
+        """,
+            """
         SELECT project_id,
                count(*) FILTER (WHERE status = 'open' AND now() <= active_until) AS n_tasks_active,
                count(*) FILTER (WHERE status = 'open' AND now() >  active_until) AS n_tasks_dormant,
                count(*) FILTER (WHERE status = 'closed')                         AS n_tasks_closed
         FROM task GROUP BY project_id
-        """
+        """,
+            "SELECT project_id, path_prefix FROM route WHERE project_id IS NOT NULL ORDER BY 2",
+        ],
     )
-    filed = {row["project_id"]: row for row in cur.fetchall()}
-    cur.execute("SELECT project_id, path_prefix FROM route WHERE project_id IS NOT NULL ORDER BY 2")
+    rows = [row for row in project_rows if include_archived or not row.get("archived_at")]
+    active = {row["project_id"]: row["n"] for row in reached}
+    pushed = capacity.bootstrap_totals(cur)["projects"]
+    filed = {row["project_id"]: row for row in tallies}
     folders: dict[UUID, list[str]] = {}
-    for route in cur.fetchall():
+    for route in routes:
         folders.setdefault(route["project_id"], []).append(route["path_prefix"])
 
     for row in rows:

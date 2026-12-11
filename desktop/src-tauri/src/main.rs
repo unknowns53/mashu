@@ -23,8 +23,10 @@ use tauri_plugin_notification::NotificationExt;
 mod setup;
 mod update;
 
-/// How often the store is asked whether anything new is waiting.
-const POLL: Duration = Duration::from_secs(60);
+/// How often the store is asked whether anything new is waiting. A hosted store such as Neon
+/// stops its compute after 5 minutes without queries and counts its free hours only while it
+/// runs; a poll inside that window would keep it running for as long as the app is open.
+const POLL: Duration = Duration::from_secs(30 * 60);
 const TRAY_ID: &str = "mashu";
 
 struct Process {

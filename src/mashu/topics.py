@@ -8,7 +8,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import approvals, capacity, events, redact, vault
+from mashu import approvals, capacity, db, events, redact, vault
 from mashu.errors import MashuError, RefusedError
 from mashu.tokens import pushed_cost
 
@@ -472,8 +472,7 @@ def session_index(cur: psycopg.Cursor, project_id: UUID | None) -> list[dict[str
     """The topics a session in this project is told exist: open, non-empty, and visible here."""
     # The SessionStart hook prints nothing when bootstrap fails, so a store whose topic
     # migration is still pending must get the rest of its opening rather than an error.
-    cur.execute("SELECT to_regclass('topic') IS NOT NULL AS present")
-    if not cur.fetchone()["present"]:
+    if not db.has_table(cur, "topic"):
         return []
     return [
         {
@@ -517,8 +516,7 @@ def reread(cur: psycopg.Cursor, names: list[str], project_id: UUID | None) -> li
     A name that is unknown, archived, empty, or not visible from this project is skipped:
     the names come from the session's transcript, and the topic may have changed since.
     """
-    cur.execute("SELECT to_regclass('topic') IS NOT NULL AS present")
-    if not cur.fetchone()["present"]:
+    if not db.has_table(cur, "topic"):
         return []
     found = []
     for name in dict.fromkeys(name.strip() for name in names if name and name.strip()):

@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 
-from mashu import approvals, events, projects, redact, settings, tasks
+from mashu import approvals, db, events, projects, redact, settings, tasks
 from mashu.errors import (
     MalformedRequestError,
     MashuError,
@@ -640,13 +640,24 @@ def _by_task(
     `sql` selects the owning task as `_task` and filters on `ANY(%(tasks)s)`, so a list of
     tasks costs one round trip to the store instead of one per task.
     """
-    grouped: dict[UUID, list[dict[str, Any]]] = {task_id: [] for task_id in task_ids}
+    return _by_tasks(cur, [sql], task_ids)[0]
+
+
+def _by_tasks(
+    cur: psycopg.Cursor, sqls: list[str], task_ids: list[UUID]
+) -> list[dict[UUID, list[dict[str, Any]]]]:
+    """`_by_task` for several history kinds, read together in one round trip."""
+    groups: list[dict[UUID, list[dict[str, Any]]]] = [
+        {task_id: [] for task_id in task_ids} for _ in sqls
+    ]
     if not task_ids:
-        return grouped
-    cur.execute(sql, {"tasks": list(task_ids)})
-    for row in cur.fetchall():
-        grouped[row.pop("_task")].append(row)
-    return grouped
+        return groups
+    params = {"tasks": list(task_ids)}
+    fetched = db.fetch_each(cur, [(sql, params) for sql in sqls])
+    for grouped, rows in zip(groups, fetched, strict=True):
+        for row in rows:
+            grouped[row.pop("_task")].append(row)
+    return groups
 
 
 _ATTEMPTS = """
@@ -741,22 +752,22 @@ def ruling_count(cur: psycopg.Cursor, task_ids: list[UUID]) -> dict[UUID, int]:
     return _in_force_count(cur, task_ids)
 
 
-def _record_counts(cur: psycopg.Cursor, task_ids: list[UUID]) -> dict[UUID, dict[str, int]]:
+_RECORD_COUNTS = """
+    SELECT task_id AS _task, 'attempts' AS kind, count(*) AS n FROM attempt
+    WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
+    UNION ALL
+    SELECT task_id, 'decisions', count(*) FROM decision
+    WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
+"""
+
+
+def _counted(
+    grouped: dict[UUID, list[dict[str, Any]]], task_ids: list[UUID]
+) -> dict[UUID, dict[str, int]]:
     counts = {task_id: {"attempts": 0, "decisions": 0} for task_id in task_ids}
-    if not task_ids:
-        return counts
-    cur.execute(
-        """
-        SELECT task_id, 'attempts' AS kind, count(*) AS n FROM attempt
-        WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
-        UNION ALL
-        SELECT task_id, 'decisions', count(*) FROM decision
-        WHERE task_id = ANY(%(tasks)s) GROUP BY task_id
-        """,
-        {"tasks": list(task_ids)},
-    )
-    for row in cur.fetchall():
-        counts[row["task_id"]][row["kind"]] = row["n"]
+    for task_id, rows in grouped.items():
+        for row in rows:
+            counts[task_id][row["kind"]] = row["n"]
     return counts
 
 
@@ -818,18 +829,20 @@ def expanded_tasks(
     """
     ids = [row["task"]["task_id"] for row in rows]
     limits = settings.limits(cur)
-    rulings = _by_task(cur, _RULINGS, ids)
-    record = _record_counts(cur, ids)
-    pulled = {
-        name: _by_task(cur, sql, ids)
-        for name, sql, wanted in (
+    wanted = [
+        (name, sql)
+        for name, sql, asked in (
             ("attempts", _ATTEMPTS, attempts),
             ("decisions", _DECISIONS, decisions),
             ("artifacts", _ARTIFACTS, artifacts),
             ("checkpoints", _CHECKPOINTS, checkpoints),
         )
-        if wanted
-    }
+        if asked
+    ]
+    sqls = [_RULINGS, _RECORD_COUNTS, *(sql for _, sql in wanted)]
+    rulings, record, *kinds = _by_tasks(cur, sqls, ids)
+    record = _counted(record, ids)
+    pulled = {name: grouped for (name, _), grouped in zip(wanted, kinds, strict=True)}
     expanded_rows = []
     for row in rows:
         task_id = row["task"]["task_id"]

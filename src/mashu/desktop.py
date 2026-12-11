@@ -153,8 +153,8 @@ def _topic(args: Args) -> dict[str, Any] | None:
 def status(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
     """The counts the tray shows and the notifications compare between polls.
 
-    It is asked every minute, so it reads only these counts rather than the whole snapshot
-    the Settings status page shows.
+    It is asked on every poll and every page load, so it reads only these counts rather than
+    the whole snapshot the Settings status page shows.
     """
     cur.execute(
         f"""
@@ -290,7 +290,8 @@ def review_undefer(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
 
 def change_list(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
     rows = memory_changes.pending(cur)
-    project_by_id = {row["project_id"]: row["name"] for row in projects.list_projects(cur)}
+    cur.execute("SELECT project_id, name FROM project")
+    project_by_id = {row["project_id"]: row["name"] for row in cur.fetchall()}
     for row in rows:
         row["blocking_conflict_ids"] = memory_actions.blocking_conflict_ids(row)
         row["successor_project_name"] = project_by_id.get(row.get("successor_project_id"))

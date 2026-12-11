@@ -6,7 +6,7 @@ import pathlib
 
 import psycopg
 
-from mashu.db import connect
+from mashu.db import connect, has_table
 
 MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[2] / "migrations"
 
@@ -25,8 +25,7 @@ def migration_files(directory: pathlib.Path | None = None) -> list[pathlib.Path]
 
 def applied_names(cur: psycopg.Cursor) -> set[str]:
     """Filenames recorded as applied, without writing to find out."""
-    cur.execute("SELECT to_regclass('schema_migration') AS reg")
-    if cur.fetchone()["reg"] is None:
+    if not has_table(cur, "schema_migration"):
         return set()
     cur.execute("SELECT filename FROM schema_migration")
     return {row["filename"] for row in cur.fetchall()}

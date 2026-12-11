@@ -8,7 +8,7 @@ from typing import Any
 
 import psycopg
 
-from mashu import config, events
+from mashu import config, db, events
 from mashu.errors import MashuError
 
 
@@ -52,8 +52,7 @@ NESTED = (
 
 def _stored(cur: psycopg.Cursor) -> dict[str, int]:
     # A store that has not taken the migration yet runs on the defaults.
-    cur.execute("SELECT to_regclass('setting') IS NOT NULL AS present")
-    if not cur.fetchone()["present"]:
+    if not db.has_table(cur, "setting"):
         return {}
     cur.execute("SELECT name, value FROM setting WHERE name = ANY(%s)", (list(LIMITS),))
     return {row["name"]: row["value"] for row in cur.fetchall()}
@@ -150,8 +149,7 @@ SWITCHES = ("agent_approval",)
 
 def switches(cur: psycopg.Cursor) -> dict[str, bool]:
     """Every switch and whether it is on."""
-    cur.execute("SELECT to_regclass('setting') IS NOT NULL AS present")
-    if not cur.fetchone()["present"]:
+    if not db.has_table(cur, "setting"):
         return dict.fromkeys(SWITCHES, False)
     cur.execute("SELECT name, value FROM setting WHERE name = ANY(%s)", (list(SWITCHES),))
     stored = {row["name"]: bool(row["value"]) for row in cur.fetchall()}

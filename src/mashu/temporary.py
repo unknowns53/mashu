@@ -8,7 +8,7 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import capacity, config, events, redact, settings
+from mashu import capacity, config, db, events, redact, settings
 from mashu.errors import MashuError, RefusedError
 from mashu.tokens import pushed_cost
 
@@ -55,8 +55,7 @@ _LEGACY_PROJECT_NAMES = """
 
 def has_other_projects(cur: psycopg.Cursor) -> bool:
     """Whether this store has the temporary_context_project table yet."""
-    cur.execute("SELECT to_regclass('temporary_context_project') IS NOT NULL AS present")
-    return cur.fetchone()["present"]
+    return db.has_table(cur, "temporary_context_project")
 
 
 def project_names_sql(cur: psycopg.Cursor) -> str:
