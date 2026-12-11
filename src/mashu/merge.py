@@ -31,6 +31,8 @@ PROJECT_COLUMNS = frozenset({"project_id", "successor_project_id"})
 TOPIC_COLUMNS = frozenset({"topic_id", "successor_topic_id"})
 #: uuid[] columns whose elements a trigger requires to exist in another table.
 ARRAY_REFERENCES = {("memory", "evidence"): "ledger", ("nomination", "evidence"): "ledger"}
+#: An event's id is a per-store sequence, so the same event is recognized by these instead.
+EVENT_MATCH = ("event_type", "actor", "created_at")
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -182,29 +184,26 @@ def plan(source_dsn: str, target_dsn: str) -> Plan:
                 raise MergeError(
                     f"table {table} has no primary key, so a rerun could copy it twice"
                 )
+            # The target's keys are read once per table: a query per source row costs a round
+            # trip each, which against a hosted store is most of the run.
+            match = EVENT_MATCH if table == "event_log" else pk
+            tcur.execute(
+                sql.SQL("SELECT {} FROM {}").format(
+                    sql.SQL(", ").join(sql.Identifier(c) for c in match), sql.Identifier(table)
+                )
+            )
+            theirs_keys = {tuple(r[c] for c in match) for r in tcur.fetchall()}
             present = 0
             for row in _rows(scur, table):
                 ident = tuple(row[column] for column in pk)
                 if table in NAMED_TABLES and (table, row[pk[0]]) in matched:
                     continue
                 if table == "event_log":
-                    tcur.execute(
-                        "SELECT 1 FROM event_log WHERE event_type = %s AND actor = %s "
-                        "AND created_at = %s",
-                        (row["event_type"], row["actor"], row["created_at"]),
-                    )
+                    key = tuple(row[c] for c in match)
                 else:
                     target_row = mapped(table, row)
-                    tcur.execute(
-                        sql.SQL("SELECT 1 FROM {} WHERE {}").format(
-                            sql.Identifier(table),
-                            sql.SQL(" AND ").join(
-                                sql.SQL("{} = %s").format(sql.Identifier(c)) for c in pk
-                            ),
-                        ),
-                        [target_row.get(c, row[c]) for c in pk],
-                    )
-                if tcur.fetchone():
+                    key = tuple(target_row.get(c, row[c]) for c in pk)
+                if key in theirs_keys:
                     present += 1
                     continue
                 nodes[(table, ident)] = row
