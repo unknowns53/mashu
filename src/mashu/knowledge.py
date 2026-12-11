@@ -3,10 +3,15 @@
 Mashu keeps only the locator; the note itself stays in the user's knowledge store. A store is
 chosen by configuration, so a server without the user's disk can read the same locators from
 a copy elsewhere: a Google Drive folder that the vault syncs to is the first such copy.
+
+A write never waits for approval; it keeps the text it replaced in the store itself, so the
+note's content stays out of the database and the change can be undone afterwards.
 """
 
 from __future__ import annotations
 
+import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -23,6 +28,8 @@ from mashu.errors import MashuError
 #: Characters returned from one note; a long note is cut and says so, not refused.
 TEXT_LIMIT = 60_000
 SEARCH_LIMIT = 20
+#: Where the local vault keeps the text a write replaced; a dot folder, so search passes it by.
+HISTORY_DIR = ".mashu-history"
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 
 
@@ -31,6 +38,19 @@ class Note:
     locator: str
     text: str
     truncated: bool
+    #: Set only when the whole note was returned, since only that may be written back whole.
+    version: str | None
+
+
+@dataclass(frozen=True)
+class Written:
+    locator: str
+    store: str
+    created: bool
+    version: str
+    previous: str | None
+    #: Where the replaced text is kept: a vault locator, or a Drive revision id.
+    kept: str | None
 
 
 class Store(Protocol):
@@ -38,9 +58,17 @@ class Store(Protocol):
 
     name: str
 
-    def read(self, parts: tuple[str, ...]) -> str: ...
+    def read(self, parts: tuple[str, ...]) -> tuple[str, str]: ...
+
+    def write(self, parts: tuple[str, ...], text: str, version: str | None) -> Written: ...
 
     def search(self, query: str, limit: int) -> list[str]: ...
+
+
+def _changed(locator: str) -> MashuError:
+    return MashuError(
+        f"'{locator}' changed since it was read; read it again and write from that version"
+    )
 
 
 def section(text: str, fragment: str | None, locator: str) -> str:
@@ -72,15 +100,64 @@ class LocalVault:
     def __init__(self, root: pathlib.Path):
         self.root = root
 
-    def read(self, parts: tuple[str, ...]) -> str:
+    def _path(self, parts: tuple[str, ...]) -> pathlib.Path:
         located = vault.resolve("/".join(parts), self.root)
-        path = located.path if located else None
+        path = located.path
         # Obsidian links leave off the .md that the file on disk carries.
-        if path is not None and not path.is_file() and not path.suffix:
+        if not path.is_file() and not path.suffix:
             path = path.with_name(path.name + ".md")
-        if path is None or not path.is_file():
+            # The added suffix can name a link of its own, which may still lead out.
+            if not path.resolve().is_relative_to(self.root.resolve()):
+                raise MashuError(f"'{'/'.join(parts)}' leads out of the vault")
+        return path
+
+    @staticmethod
+    def _version(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()[:16]
+
+    def read(self, parts: tuple[str, ...]) -> tuple[str, str]:
+        path = self._path(parts)
+        if not path.is_file():
             raise MashuError(f"'{'/'.join(parts)}' is not a note in the vault")
-        return path.read_text(encoding="utf-8", errors="replace")
+        data = path.read_bytes()
+        return data.decode("utf-8", errors="replace"), self._version(data)
+
+    def write(self, parts: tuple[str, ...], text: str, version: str | None) -> Written:
+        locator = "/".join(parts)
+        path = self._path(parts)
+        if not path.suffix:
+            path = path.with_name(path.name + ".md")
+        kept = None
+        if version is None:
+            if path.exists():
+                raise MashuError(f"'{locator}' already exists; read it and pass its version")
+            if not path.parent.is_dir():
+                raise MashuError(f"'{locator}' names a folder that is not in the vault")
+        else:
+            if not path.is_file():
+                raise MashuError(f"'{locator}' is not a note in the vault")
+            old = path.read_bytes()
+            if self._version(old) != version:
+                raise _changed(locator)
+            stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
+            relative = path.relative_to(self.root)
+            backup = self.root / HISTORY_DIR / f"{stamp}-{version}" / relative
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            backup.write_bytes(old)
+            kept = backup.relative_to(self.root).as_posix()
+        data = text.encode("utf-8")
+        # Written beside the note and renamed over it, so Obsidian never sees half a file.
+        temporary = path.with_name(f".{path.name}.mashu-write")
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+        return Written(
+            locator=path.relative_to(self.root).as_posix(),
+            store=self.name,
+            created=version is None,
+            version=self._version(data),
+            previous=version,
+            kept=kept,
+        )
 
     def search(self, query: str, limit: int) -> list[str]:
         needle = query.casefold()
@@ -110,9 +187,11 @@ class DriveFolder:
 
     name = "drive"
     API = "https://www.googleapis.com/drive/v3/files"
+    UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+    # The full scope, since writes need it; what the account reaches is still only what is shared.
     TOKEN = (
         "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/"
-        "token?scopes=https://www.googleapis.com/auth/drive.readonly"
+        "token?scopes=https://www.googleapis.com/auth/drive"
     )
     FOLDER = "application/vnd.google-apps.folder"
 
@@ -133,11 +212,23 @@ class DriveFolder:
                 ) from error
         return self._token
 
-    def _get(self, url: str, params: dict[str, str], *, hidden_ok: bool = False) -> bytes | None:
+    def _get(
+        self,
+        url: str,
+        params: dict[str, str],
+        *,
+        hidden_ok: bool = False,
+        method: str = "GET",
+        body: bytes | None = None,
+        content_type: str | None = None,
+    ) -> bytes | None:
         query = urllib.parse.urlencode({**params, "supportsAllDrives": "true"})
         for attempt in (0, 1):
+            headers = {"Authorization": f"Bearer {self._bearer()}"}
+            if content_type:
+                headers["Content-Type"] = content_type
             request = urllib.request.Request(
-                f"{url}?{query}", headers={"Authorization": f"Bearer {self._bearer()}"}
+                f"{url}?{query}", data=body, headers=headers, method=method
             )
             try:
                 with urllib.request.urlopen(request, timeout=30) as reply:
@@ -149,7 +240,20 @@ class DriveFolder:
                     continue
                 if hidden_ok and error.code in (403, 404):
                     return None
-                raise MashuError(f"Drive refused the read ({error.code} {error.reason})") from error
+                detail = error.read().decode("utf-8", "replace")
+                if "storageQuotaExceeded" in detail:
+                    raise MashuError(
+                        "Drive refused a new file: a service account has no storage of its own, "
+                        "so it can create notes only in a shared drive, though it can still "
+                        "update notes that are already there"
+                    ) from error
+                if error.code == 403 and method != "GET":
+                    raise MashuError(
+                        "Drive refused the write: share the folder with the server's service "
+                        "account as an editor"
+                    ) from error
+                refused = f"Drive refused the request ({error.code} {error.reason})"
+                raise MashuError(refused) from error
             except urllib.error.URLError as error:
                 raise MashuError(f"Drive could not be reached ({error.reason})") from error
         raise MashuError("Drive refused the read")
@@ -172,22 +276,100 @@ class DriveFolder:
 
     def _child(self, parent: str, name: str) -> dict | None:
         q = f"{self._quoted(parent)} in parents and name = {self._quoted(name)} and trashed = false"
-        found = self._list(q, "id,name,mimeType", limit=2)
+        found = self._list(q, "id,name,mimeType,headRevisionId", limit=2)
         return found[0] if found else None
 
-    def read(self, parts: tuple[str, ...]) -> str:
+    def _folder(self, parts: tuple[str, ...]) -> str:
+        """The id of the folder these parts lead down to from the shared folder."""
         parent = self.folder_id
-        for index, part in enumerate(parts):
-            last = index == len(parts) - 1
+        for part in parts:
             found = self._child(parent, part)
-            if found is None and last and not pathlib.PurePosixPath(part).suffix:
-                found = self._child(parent, part + ".md")
-            if found is None or (not last and found["mimeType"] != self.FOLDER):
-                raise MashuError(f"'{'/'.join(parts)}' is not a note in the Drive folder")
+            if found is None or found["mimeType"] != self.FOLDER:
+                raise MashuError(f"'{'/'.join(parts)}' is not a folder in the Drive folder")
             parent = found["id"]
-        if found["mimeType"] == self.FOLDER:
+        return parent
+
+    def _file(self, parts: tuple[str, ...]) -> dict | None:
+        """The note's metadata, trying the name with .md when it has no suffix."""
+        parent = self._folder(parts[:-1])
+        found = self._child(parent, parts[-1])
+        if found is None and not pathlib.PurePosixPath(parts[-1]).suffix:
+            found = self._child(parent, parts[-1] + ".md")
+        if found is not None and found["mimeType"] == self.FOLDER:
             raise MashuError(f"'{'/'.join(parts)}' is a folder, not a note")
-        return self._get(f"{self.API}/{parent}", {"alt": "media"}).decode("utf-8", "replace")
+        return found
+
+    def read(self, parts: tuple[str, ...]) -> tuple[str, str]:
+        try:
+            found = self._file(parts)
+        except MashuError:
+            found = None
+        if found is None:
+            raise MashuError(f"'{'/'.join(parts)}' is not a note in the Drive folder")
+        text = self._get(f"{self.API}/{found['id']}", {"alt": "media"}).decode("utf-8", "replace")
+        return text, found.get("headRevisionId") or ""
+
+    def write(self, parts: tuple[str, ...], text: str, version: str | None) -> Written:
+        locator = "/".join(parts)
+        found = self._file(parts)
+        data = text.encode("utf-8")
+        fields = {"fields": "id,name,headRevisionId"}
+        if version is None:
+            if found is not None:
+                raise MashuError(f"'{locator}' already exists; read it and pass its version")
+            name = parts[-1] if pathlib.PurePosixPath(parts[-1]).suffix else parts[-1] + ".md"
+            boundary = "mashu-" + hashlib.sha256(data).hexdigest()[:24]
+            metadata = {"name": name, "parents": [self._folder(parts[:-1])]}
+            body = (
+                (
+                    f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+                    f"{json.dumps(metadata)}\r\n--{boundary}\r\n"
+                    "Content-Type: text/markdown; charset=UTF-8\r\n\r\n"
+                ).encode()
+                + data
+                + f"\r\n--{boundary}--".encode()
+            )
+            answer = self._get(
+                self.UPLOAD,
+                {"uploadType": "multipart", **fields},
+                method="POST",
+                body=body,
+                content_type=f"multipart/related; boundary={boundary}",
+            )
+            kept = None
+        else:
+            if found is None:
+                raise MashuError(f"'{locator}' is not a note in the Drive folder")
+            # Drive offers no conditional upload, so the version is checked just before it.
+            if found.get("headRevisionId") != version:
+                raise _changed(locator)
+            answer = self._get(
+                f"{self.UPLOAD}/{found['id']}",
+                {"uploadType": "media", **fields},
+                method="PATCH",
+                body=data,
+                content_type="text/markdown; charset=UTF-8",
+            )
+            # Drive drops old revisions of a file after 30 days unless one is kept.
+            self._get(
+                f"{self.API}/{found['id']}/revisions/{version}",
+                {"fields": "id"},
+                method="PATCH",
+                body=json.dumps({"keepForever": True}).encode(),
+                content_type="application/json",
+                hidden_ok=True,
+            )
+            kept = version
+        written = json.loads(answer)
+        path = "/".join((*parts[:-1], written["name"]))
+        return Written(
+            locator=path,
+            store=self.name,
+            created=version is None,
+            version=written.get("headRevisionId") or "",
+            previous=version,
+            kept=kept,
+        )
 
     def _path(self, file: dict, names: dict[str, tuple[str, list[str]]]) -> str | None:
         """The file's path under the folder, or None when it lies outside it."""
@@ -247,8 +429,27 @@ def read(locator: str, chosen: Store | None = None) -> Note:
     """The note a topic source names, cut to its `#heading` when it has one."""
     parts = vault.relative_parts(locator)
     _, fragment = vault.split(locator)
-    text = section(_required(chosen or store()).read(parts), fragment, locator)
-    return Note(locator=locator, text=text[:TEXT_LIMIT], truncated=len(text) > TEXT_LIMIT)
+    whole, version = _required(chosen or store()).read(parts)
+    text = section(whole, fragment, locator)
+    truncated = len(text) > TEXT_LIMIT
+    return Note(
+        locator=locator,
+        text=text[:TEXT_LIMIT],
+        truncated=truncated,
+        version=version if not fragment and not truncated else None,
+    )
+
+
+def write(locator: str, text: str, version: str | None, chosen: Store | None = None) -> Written:
+    """Create the note when no version is given, else replace it if it is still that version."""
+    parts = vault.relative_parts(locator)
+    if vault.split(locator)[1]:
+        raise MashuError("a write replaces the whole note, so leave off the #heading")
+    if parts[0] == HISTORY_DIR:
+        raise MashuError(f"'{HISTORY_DIR}' keeps replaced notes and is not written to")
+    if len(text) > TEXT_LIMIT:
+        raise MashuError(f"the note is longer than {TEXT_LIMIT} characters")
+    return _required(chosen or store()).write(parts, text, version or None)
 
 
 def search(query: str, limit: int = 10, chosen: Store | None = None) -> list[str]:

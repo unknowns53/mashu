@@ -196,7 +196,7 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 
 1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
 2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
-3. ナレッジをドライブから読ませるときは、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを閲覧者として共有する。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵のファイルは作らない
+3. ナレッジをドライブから読ませるときは、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを共有する。読ませるだけなら閲覧者、`knowledge_write` で書かせるなら編集者にする。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵のファイルは作らない
 4. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
 5. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むので、登録し直さなくてよい。それ以外の値を設定している登録は、そちらが優先される
 6. 別のマシンが自分の DB を持っていたら、そのマシンで `mashu admin merge-from 'dbname=mashu host=localhost'` を実行して写す件数を確かめ、`--apply` を付けて共有 DB へ写す。写す先は前の手順のファイルで決まる。`--dsn` で渡すと接続文字列がパスワードごとプロセスの一覧に出るので、使わない
@@ -419,14 +419,16 @@ source は、topic の規則が要約している長い本文の場所である�
 
 vault の場所は環境変数 `MASHU_VAULT_ROOT` だけが持ち、DB には保存しない。`MASHU_VAULT_ROOT` が設定されていて、source の最初の要素が vault の直下にあれば、`memory_list(topic=...)` は source に加えて、絶対パス `source_path` と、そこにファイルがあるか `source_exists` を返す。bootstrap の見出しには source を載せない。
 
-ノートの本文は `knowledge_read` が読む。source と同じ相対パスを受け取り、`.md` は省いてよく、`#見出し` があればその節だけを返す。`knowledge_search` は、パスか本文に語を含むノートの相対パスを返す。読む先（ナレッジの置き場）は設定で一つ選ぶ。
+ノートの本文は `knowledge_read` が読む。source と同じ相対パスを受け取り、`.md` は省いてよく、`#見出し` があればその節だけを返す。`knowledge_search` は、パスか本文に語を含むノートの相対パスを返す。`knowledge_write` はノートを丸ごと作るか書き換える。読み書きする先（ナレッジの置き場）は設定で一つ選ぶ。
 
-| 置き場 | 選ぶ設定 | 読み方 |
+| 置き場 | 選ぶ設定 | 読み書きの仕方 |
 |---|---|---|
-| 手元の vault | `MASHU_VAULT_ROOT` | そのフォルダの中のファイルを読む |
-| Google ドライブのフォルダ | `MASHU_DRIVE_FOLDER_ID` | サーバーに付いたサービスアカウントで、そのフォルダの下だけを読む。Cloud Run のように、メタデータサーバーから token を取れる所でだけ動く |
+| 手元の vault | `MASHU_VAULT_ROOT` | そのフォルダの中のファイルを読み書きする。書き換えた前の本文は `.mashu-history/` に残す |
+| Google ドライブのフォルダ | `MASHU_DRIVE_FOLDER_ID` | サーバーに付いたサービスアカウントで、そのフォルダの下だけを読み書きする。書き換えた前の版はドライブの版の履歴に残し、期限で消えないよう保持の印を付ける。Cloud Run のように、メタデータサーバーから token を取れる所でだけ動く |
 
-両方が設定されていれば、ドライブを読む。ドライブに同期した vault は、vault のルートに当たるフォルダの ID を渡せば、手元と同じ source で読める。サービスアカウントが見えるのは User が共有したフォルダだけなので、共有するフォルダが読める範囲を決める。どちらの置き場も読むだけで、書き換えない。
+両方が設定されていれば、ドライブを読む。ドライブに同期した vault は、vault のルートに当たるフォルダの ID を渡せば、手元と同じ source で読める。サービスアカウントが見えるのは User が共有したフォルダだけなので、共有するフォルダが読める範囲を決める。
+
+書き込みは承認を待たず、後から戻せる形で残す。`knowledge_read` はノート全体を返したときだけ版（`version`）を返し、書き換えにはその版を渡す。Obsidian の同期などで読んだ後に変わっていれば、書き換えは断られる。節だけの読み出しや、長さで切った読み出しには版が無いので、それを全体として書き戻すことはない。書き込みごとに、相対パス、新しい版、前の版、前の本文を残した場所を event_log に `knowledge_written` として記録する。本文そのものは DB に写さない。ドライブでは、サービスアカウントが自分の保存容量を持たないため、新しいノートは共有ドライブの中にしか作れない。マイドライブのフォルダでは、既にあるノートの書き換えだけができる。削除の tool は無い。
 
 ## Project と Task
 
@@ -457,7 +459,7 @@ Task の Current State は goal、approach、status、open questions、blockers�
 
 ### MCP tool
 
-MCP tool は 20 個存在する。引数と制限は各 tool の説明として記載されている。
+MCP tool は 21 個存在する。引数と制限は各 tool の説明として記載されている。
 
 | 分類 | Tool | 役割 |
 |---|---|---|
@@ -474,6 +476,7 @@ MCP tool は 20 個存在する。引数と制限は各 tool の説明として�
 | Memory | `memory_change_withdraw` | 不要となった proposal を取り下げる |
 | Knowledge | `knowledge_read` | topic の source などのノートを、ナレッジの置き場から読む。`#見出し` でその節だけを返す |
 | Knowledge | `knowledge_search` | パスか本文に語を含むノートを探し、相対パスを返す |
+| Knowledge | `knowledge_write` | ノートを丸ごと作るか、読んだ版のまま変わっていなければ書き換える。前の本文は置き場に残す |
 | Project State | `project_list` | Project、そのフォルダ、Task の件数を確認する |
 | Project State | `task_create` | 類似した open な Task が無いか確かめてから Task を作成する |
 | Project State | `task_get` | Current State の全文と、User の裁定を User の言葉つきですべて読む。Task を続ける前に必ず呼ぶ |
@@ -534,8 +537,8 @@ User が配信先の変更を指示した      → memory_redeliver
 | `MASHU_DATABASE_URL_FILE` | 上の接続文字列のファイルの場所を差し替える |
 | `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
 | `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](#リモートから接続する)を参照 |
-| `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決と、`knowledge_read` の読む先に使用 |
-| `MASHU_DRIVE_FOLDER_ID` | `knowledge_read` が読む Google ドライブのフォルダの ID。設定すると `MASHU_VAULT_ROOT` より優先する |
+| `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決と、`knowledge_read` と `knowledge_write` の読み書きする先に使用 |
+| `MASHU_DRIVE_FOLDER_ID` | `knowledge_read` と `knowledge_write` が読み書きする Google ドライブのフォルダの ID。設定すると `MASHU_VAULT_ROOT` より優先する |
 | `MASHU_BANNED_PATTERNS` | 書き込みを拒否する禁止パターンのファイルの場所。検査の仕組みは [docs/memory.md](docs/memory.md) に記載 |
 | `MASHU_GUARD_ACTIONS` | PreToolUse hook が action を判定する規則のファイルの場所。既定は `.mashu-guard-actions` |
 | `MASHU_EXE` | デスクトップアプリが起動する `mashu` の実行ファイル |

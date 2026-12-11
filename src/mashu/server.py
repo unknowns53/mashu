@@ -28,6 +28,7 @@ from mashu import (
     memory_changes,
     nominations,
     projects,
+    redact,
     references,
     routing,
     settings,
@@ -537,7 +538,43 @@ def build_server(**options: Any) -> Any:
             note = knowledge.read(locator)
         except MashuError as error:
             return _failure(error)
-        return {"ok": True, "locator": note.locator, "text": note.text, "truncated": note.truncated}
+        return {
+            "ok": True,
+            "locator": note.locator,
+            "text": note.text,
+            "truncated": note.truncated,
+            "version": note.version,
+        }
+
+    @server.tool()
+    def knowledge_write(locator: str, text: str, version: str | None = None) -> dict[str, Any]:
+        """Create or replace a whole note in the user's knowledge store.
+
+        Without `version` the note is created and must not exist yet. To change a note, pass
+        the `version` knowledge_read returned with its whole text; the write is refused if the
+        note changed since, as when the user edited it in Obsidian. A section or a cut-off read
+        has no version, so it cannot be written back. The replaced text is kept in the store,
+        and the write is logged with where it is kept, so it can be undone.
+        """
+        try:
+            redact.gate({"locator": locator})
+            written = knowledge.write(locator, text, version)
+        except MashuError as error:
+            return _failure(error)
+        detail = {
+            "locator": written.locator,
+            "store": written.store,
+            "created": written.created,
+            "version": written.version,
+            "previous": written.previous,
+            "kept": written.kept,
+        }
+        try:
+            with db.transaction() as cur:
+                events.record(cur, "knowledge_written", actor(), detail=detail)
+        except (MashuError, psycopg.Error) as error:
+            return {"ok": False, "error": f"the note was written but not logged: {error}", **detail}
+        return {"ok": True, **detail}
 
     @server.tool()
     def knowledge_search(query: str, limit: int = 10) -> dict[str, Any]:
