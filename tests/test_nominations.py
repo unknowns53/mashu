@@ -384,7 +384,7 @@ def test_a_carried_instruction_joins_a_pending_candidate_as_more_evidence(cur):
 
 
 def test_filing_needs_the_users_words(cur):
-    with pytest.raises(MashuError, match="instruction needs"):
+    with pytest.raises(MashuError, match="instruction is required"):
         nominations.file_instructed(
             cur, content=HOLE, actor="agent", approval={**REMEMBER, "instruction": "  "}
         )

@@ -15,7 +15,9 @@ from mashu.errors import MashuError, RefusedError
 KINDS = ("incident", "rederivation", "user_explicit", "proposed")
 
 #: What the ledger records when an agent carries an instruction in (5.1).
-CLAIMED_WHAT = "a user instruction carried by an agent, waiting for the user's own admission"
+#: Every wording this account has had starts so, and readers match on it to skip it.
+CLAIMED_START = "a user instruction carried by an agent"
+CLAIMED_WHAT = f"{CLAIMED_START}, waiting for the user's own admission"
 PROPOSED_WHAT = "a successor an agent drafted for its own replace proposal, not a user instruction"
 #: The line under the reason that holds the user's words as the agent quoted them.
 QUOTE_PREFIX = "the user's words as the agent quoted them: "
@@ -244,7 +246,7 @@ def _nominate(
 
     why = (why or "").strip() or None
     memories.check_body(content, limit=settings.limit(cur, "content_limit"), why=why)
-    verdict = redact.gate({"content": content, "why": why, "claim": claim})
+    verdict = redact.gate({"content": content, "why": why})
     what = "\n".join(part for part in (why or default_what, claim) if part)
 
     cur.execute(
@@ -667,12 +669,10 @@ def file_instructed(
     rule, so an agent's call never makes Memory: the quote and its conversation reference go
     into the ledger row the review shows as evidence, and only the user's admission decides.
     """
-    instruction = (approval.get("instruction") or "").strip()
-    if not instruction:
-        raise MashuError("instruction needs the user's words that asked for this rule")
-    claim = f"{QUOTE_PREFIX}{instruction}"
-    if approval.get("conversation_ref"):
-        claim += f" ({approval['conversation_ref']})"
+    source = approvals.validate(approval)
+    claim = f"{QUOTE_PREFIX}{source['instruction']}"
+    if source.get("conversation_ref"):
+        claim += f" ({source['conversation_ref']})"
     nominated = _nominate(
         cur,
         content=content,
