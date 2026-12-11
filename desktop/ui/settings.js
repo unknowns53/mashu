@@ -1,19 +1,26 @@
-// Settings: inspection/records and app/store configuration.
+// Settings: the store's state, what sessions receive, folders, general behaviour, and updates.
 "use strict";
 
-const SECTION_GROUPS = [
-  ["inspect", ["health", "bootstrap", "ledger", "missed"]],
-  ["manage", ["routes", "limits", "approval", "schema", "version", "general"]],
-];
+const SECTIONS = ["health", "delivery", "routes", "general", "update"];
+
+/** Pages that became parts of another, for links and saved state that still name them. */
+const MERGED_SECTIONS = {
+  missed: "health",
+  ledger: "health",
+  bootstrap: "delivery",
+  limits: "delivery",
+  approval: "general",
+  startup: "general",
+  display: "general",
+  version: "update",
+  schema: "update",
+};
 
 const settings = {
   section: "health",
   editing: null,
   bootstrapCwd: "",
   bootstrap: null,
-  ledgerProject: "",
-  ledgerKind: "",
-  ledgerQuery: "",
   routeFilter: "all",
 };
 
@@ -22,8 +29,8 @@ settingsList.pane.classList.add("narrow");
 const settingsDetail = detailPane();
 
 function normalizeSection(id) {
-  if (id === "startup" || id === "display") return "general";
-  return SECTION_VIEWS[id] ? id : "health";
+  const merged = MERGED_SECTIONS[id] || id;
+  return SECTION_VIEWS[merged] ? merged : "health";
 }
 
 function pickSection(id) {
@@ -41,10 +48,7 @@ function pickSection(id) {
 function renderSections() {
   fillList(
     settingsList.list,
-    SECTION_GROUPS.map(([group, ids]) => ({
-      title: t(`settings.group.${group}`),
-      rows: ids.map((id) => ({ id, primary: t(`settings.${id}`), secondary: [t(`settings.${id}.about`)] })),
-    })),
+    [{ rows: SECTIONS.map((id) => ({ id, primary: t(`settings.${id}`), secondary: [t(`settings.${id}.about`)] })) }],
     { selected: settings.section, onPick: pickSection }
   );
 }
@@ -98,6 +102,11 @@ function table(headings, rows, cells, ops) {
 
 function sectionHead(title, ...actions) {
   return h("div", { class: "row heading-row" }, h("h1", { class: "title", text: title }), h("span", { class: "spacer" }), actions);
+}
+
+/** One part of a page that gathers several topics, above the sections inside it. */
+function part(title, ...children) {
+  return h("div", { class: "part" }, h("h2", { class: "part-title", text: title }), children);
 }
 
 // ---------------------------------------------------------------- sections
@@ -155,10 +164,10 @@ async function healthSection() {
       t("health.recent"),
       null,
       fieldList([
-        [t("health.ledger"), h("span", null, t("health.n", { n: health.ledger_30d }), " ", button(t("missed.list"), () => pickSection("ledger"), { kind: "quiet small" }))],
-        [t("health.missed"), h("span", null, missedText(health), " ", button(t("missed.list"), () => pickSection("missed"), { kind: "quiet small" }))],
+        [t("health.ledger"), h("span", null, t("health.n", { n: health.ledger_30d }), " ", button(t("missed.list"), () => openLedger().catch(fail), { kind: "quiet small" }))],
       ])
     ),
+    part(t("health.missed"), h("p", { class: "sub", text: missedText(health) }), ...(await missedSections())),
   ];
 }
 
@@ -177,7 +186,7 @@ function missedPlace(place) {
   ];
 }
 
-async function missedSection() {
+async function missedSections() {
   const { pains } = await call("settings.missed");
   const list = (rows) =>
     entries(rows, (row) => [
@@ -194,162 +203,10 @@ async function missedSection() {
     ]);
   const recent = pains.filter((row) => row.recent);
   const earlier = pains.filter((row) => !row.recent);
-  return [
-    h("h1", { class: "title", text: t("health.missed") }),
-    section(t("health.recent"), recent.length, list(recent)),
-    earlier.length ? section(t("missed.earlier"), earlier.length, list(earlier)) : null,
-  ];
+  return [section(t("health.recent"), recent.length, list(recent)), earlier.length ? section(t("missed.earlier"), earlier.length, list(earlier)) : null];
 }
 
-function renderLedgerEntries(rows) {
-  return section(
-    t("settings.ledger"),
-    rows.length,
-    entries(rows, (row) => {
-      const fixed = RECORDING_KINDS.includes(row.kind) ? fixedAccount(row.what) : null;
-      const body = fixed ? t(`evidence.text.${fixed}`) : row.what;
-      const showPrevention = fixed ? null : [t("evidence.prevention"), row.prevention];
-      return [
-        [day(row.created_at), short(row.ledger_id), named("evidence.kind", row.kind), row.project_name, row.created_by && who(row.created_by)].filter(Boolean).join(" · "),
-        body,
-        showPrevention,
-      ];
-    })
-  );
-}
-
-async function ledgerSection() {
-  const [{ entries: rows, content_limit: contentLimit }, choices] = await Promise.all([
-    call("ledger.list", {
-      limit: 100,
-      ...(settings.ledgerProject ? { project: settings.ledgerProject } : {}),
-      ...(settings.ledgerKind ? { kind: settings.ledgerKind } : {}),
-      ...(settings.ledgerQuery ? { query: settings.ledgerQuery } : {}),
-    }),
-    loadChoices(),
-  ]);
-  const listSlot = h("div", null, renderLedgerEntries(rows));
-  const refreshList = async () => {
-    const res = await call("ledger.list", {
-      limit: 100,
-      ...(settings.ledgerProject ? { project: settings.ledgerProject } : {}),
-      ...(settings.ledgerKind ? { kind: settings.ledgerKind } : {}),
-      ...(settings.ledgerQuery ? { query: settings.ledgerQuery } : {}),
-    });
-    listSlot.replaceChildren(renderLedgerEntries(res.entries));
-  };
-  let timer = null;
-
-  const openReport = async () => {
-    const [activeTasks, dormantTasks, activeMemories] = await Promise.all([
-      call("work.tasks", { activity: "active" }),
-      call("work.tasks", { activity: "dormant" }),
-      call("memory.list", { view: "active" }),
-    ]);
-    const openTasks = [...activeTasks.tasks, ...dormantTasks.tasks];
-    const taskOpts = [["", t("common.none")], ...openTasks.map((row) => [row.task.task_id, `${row.task.name} (${row.task.project_name})`])];
-    const memOpts = [["", t("common.none")], ...activeMemories.rows.map((row) => [row.memory_id, `${short(row.memory_id)} ${excerpt(row.content, 60)}`])];
-    editInSection({
-      title: t("pain.new"),
-      fields: [
-        { name: "what", label: t("pain.what"), kind: "area", rows: 3 },
-        { name: "prevention", label: t("pain.prevention"), kind: "area", rows: 2, max: contentLimit },
-        { name: "project", label: t("pain.project"), kind: "select", options: projectOptions(choices, t("common.none")), value: settings.ledgerProject },
-        {
-          name: "prevention_kind",
-          label: t("pain.prevention_kind"),
-          kind: "radio",
-          options: [
-            ["rule", t("pain.kind.rule")],
-            ["work", t("pain.kind.work")],
-          ],
-          value: "rule",
-        },
-        { name: "task_id", label: t("pain.task"), kind: "select", options: taskOpts, value: "", show: (values) => values.prevention_kind === "work" },
-        {
-          kind: "group",
-          label: t("pain.existing_knowledge"),
-          fields: [
-            { name: "violated_memory_id", label: t("pain.violated"), kind: "select", options: memOpts, value: "" },
-            { name: "ignored_task_id", label: t("pain.ignored_task"), kind: "select", options: taskOpts, value: "" },
-            { name: "ignored_source", label: t("pain.ignored_source"), value: "", hint: t("pain.ignored_source_hint") },
-          ],
-        },
-      ],
-      submit: t("common.add"),
-      done: t("pain.reported"),
-      onSubmit: async (values) => {
-        const result = await call("pain.report", {
-          what: values.what,
-          prevention: values.prevention,
-          project: values.project || null,
-          prevention_kind: values.prevention_kind,
-          task_id: values.prevention_kind === "work" ? values.task_id || null : null,
-          violated_memory_id: values.violated_memory_id || null,
-          ignored_task_id: values.ignored_task_id || null,
-          ignored_source: values.ignored_source || null,
-        });
-        if (result.delivery_suspect) return t("pain.delivery_suspect");
-        if (result.ignored_task_id || result.ignored_source) return t("pain.knowledge_unused");
-        if (result.prevention_kind === "work" && result.filed_task) return { message: t("pain.work_filed"), kind: "ok" };
-        if (result.nomination_existing) return { message: t("pain.candidate_joined"), kind: "ok" };
-        if (result.nomination) return { message: t("pain.candidate_created"), kind: "ok" };
-        return "";
-      },
-    });
-  };
-
-  const kindOptions = [
-    ["", `${t("ledger.kind")}: ${t("common.all")}`],
-    ...["incident", "friction", "explicit", "claimed", "proposed"].map((k) => [k, named("evidence.kind", k)]),
-  ];
-  const kindFilter = h(
-    "select",
-    {
-      "aria-label": t("ledger.kind"),
-      on: {
-        change: (event) => {
-          settings.ledgerKind = event.target.value;
-          refreshList().catch(fail);
-        },
-      },
-    },
-    kindOptions.map(([value, label]) => h("option", { value, text: label }))
-  );
-  kindFilter.value = settings.ledgerKind;
-
-  const projectFilter = h(
-    "select",
-    {
-      "aria-label": t("filter.project"),
-      on: {
-        change: (event) => {
-          settings.ledgerProject = event.target.value;
-          refreshList().catch(fail);
-        },
-      },
-    },
-    [["", `${t("filter.project")}: ${t("common.all")}`], ...choices.projects.map((name) => [name, name])].map(([value, label]) =>
-      h("option", { value, text: label })
-    )
-  );
-  projectFilter.value = settings.ledgerProject;
-
-  const search = searchBox((query) => {
-    settings.ledgerQuery = query;
-    clearTimeout(timer);
-    timer = setTimeout(() => refreshList().catch(fail), 200);
-  });
-  search.querySelector("input").value = settings.ledgerQuery;
-
-  return [
-    sectionHead(t("settings.ledger"), button(t("pain.new"), () => openReport().catch(fail), { kind: "primary" })),
-    h("div", { class: "filter-row ledger-filters" }, search, kindFilter, choices.projects.length ? projectFilter : null),
-    listSlot,
-  ];
-}
-
-async function bootstrapSection() {
+async function bootstrapPart() {
   const { routes } = await call("route.list");
   const input = h("input", { type: "text", placeholder: t("bootstrap.placeholder"), value: settings.bootstrapCwd });
   const result = h("div");
@@ -392,12 +249,12 @@ async function bootstrapSection() {
     if (match) routeSelect.value = match.path_prefix;
   }
   if (settings.bootstrap) result.append(...bootstrapView(settings.bootstrap));
-  return [
-    h("h1", { class: "title", text: t("settings.bootstrap") }),
+  return part(
+    t("settings.bootstrap"),
     routeSelect ? h("div", { class: "field" }, routeSelect) : null,
     h("form", { class: "row preview-row", on: { submit: run } }, folderInput(input), h("button", { type: "submit", class: "btn primary", text: t("bootstrap.run") })),
-    result,
-  ];
+    result
+  );
 }
 
 function bootstrapView(answer) {
@@ -483,7 +340,7 @@ const LIMIT_GROUPS = [
   ["temporary", ["temporary_capacity"]],
 ];
 
-async function limitsSection() {
+async function limitsPart() {
   const { limits } = await call("limits.get");
   const byName = Object.fromEntries(limits.map((row) => [row.name, row]));
   const inputs = {};
@@ -554,15 +411,19 @@ async function limitsSection() {
       hasCustom ? button(t("limit.reset_all"), resetAll, { kind: "quiet" }) : null
     ),
   ]);
-  return [h("h1", { class: "title", text: t("settings.limits") }), h("p", { class: "sub", text: t("limit.lead") }), formNode];
+  return part(t("settings.limits"), h("p", { class: "sub", text: t("limit.lead") }), formNode);
 }
 
-async function schemaSection() {
+async function deliverySection() {
+  const [preview, limits] = await Promise.all([bootstrapPart(), limitsPart()]);
+  return [h("h1", { class: "title", text: t("settings.delivery") }), preview, limits];
+}
+
+async function schemaPart() {
   const { pending } = await call("schema.status");
-  const nodes = [h("h1", { class: "title", text: t("settings.schema") })];
-  if (!pending.length) return [...nodes, h("p", { class: "sub", text: t("schema.ok") })];
-  return [
-    ...nodes,
+  if (!pending.length) return part(t("settings.schema"), h("p", { class: "sub", text: t("schema.ok") }));
+  return part(
+    t("settings.schema"),
     h("div", { class: "callout warn" }, h("p", { text: t("schema.pending", { n: pending.length }) })),
     entries(pending, (name) => [null, name]),
     h(
@@ -580,11 +441,11 @@ async function schemaSection() {
         },
         { kind: "primary" }
       )
-    ),
-  ];
+    )
+  );
 }
 
-async function versionSection() {
+async function versionPart() {
   const [info, place] = await Promise.all([invoke("update_check"), invoke("checkout_get")]);
   showUpdate(info);
   const latest = info.latest ? (info.available ? info.latest : t("update.current", { version: info.latest })) : info.error || t("update.unknown");
@@ -621,8 +482,8 @@ async function versionSection() {
     event.preventDefault();
     act(() => invoke("checkout_set", { path: input.value }), t("update.place_saved"));
   };
-  return [
-    h("h1", { class: "title", text: t("settings.version") }),
+  return part(
+    t("settings.version"),
     h(
       "div",
       { class: "version-rows" },
@@ -652,14 +513,20 @@ async function versionSection() {
         h("button", { type: "submit", class: "btn primary", text: t("common.save") })
       ),
       h("p", { class: "sub", text: place.from_env ? t("update.from_env") : place.from_build ? t("update.from_build") : t("update.place_hint") })
-    ),
-  ];
+    )
+  );
 }
 
-async function approvalSection() {
+async function updateSection() {
+  const [version, schema] = await Promise.all([versionPart(), schemaPart()]);
+  return [h("h1", { class: "title", text: t("settings.update") }), version, schema];
+}
+
+async function approvalPart() {
   const { agent_approval: on } = await call("approval.get");
-  return [
-    h("h1", { class: "title", text: t("settings.approval") }),
+  return section(
+    t("settings.approval"),
+    null,
     h(
       "label",
       { class: "check" },
@@ -675,14 +542,15 @@ async function approvalSection() {
       }),
       t("approval.agent")
     ),
-    h("div", { class: "callout" }, h("p", { text: t("approval.agent_hint") })),
-  ];
+    h("p", { class: "sub", text: t("approval.agent_hint") })
+  );
 }
 
 async function generalSection() {
-  const enabled = await invoke("plugin:autostart|is_enabled");
+  const [enabled, approval] = await Promise.all([invoke("plugin:autostart|is_enabled"), approvalPart()]);
   return [
     h("h1", { class: "title", text: t("settings.general") }),
+    approval,
     section(
       t("settings.startup"),
       null,
@@ -734,15 +602,10 @@ async function generalSection() {
 
 const SECTION_VIEWS = {
   health: healthSection,
-  missed: missedSection,
-  ledger: ledgerSection,
-  bootstrap: bootstrapSection,
+  delivery: deliverySection,
   routes: routesSection,
-  limits: limitsSection,
-  approval: approvalSection,
-  version: versionSection,
   general: generalSection,
-  schema: schemaSection,
+  update: updateSection,
 };
 
 page("settings", {

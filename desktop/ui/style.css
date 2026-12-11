@@ -495,3 +495,8 @@ body[data-busy] .detail-pane { opacity: 0.6; pointer-events: none; transition: o
 /* Rows spaced and ruled like a table's, since the other lists of a detail page are tables. */
 .folder-list li { padding: 10px 0; border-top: 1px solid var(--line); }
 .folder-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* A page that gathers several topics: each part's title sits above the sections inside it. */
+.part { margin-top: 36px; }
+.part:first-of-type { margin-top: 20px; }
+.part-title { margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line-strong); font-size: 16px; font-weight: 600; }
+.part > section:first-of-type { margin-top: 16px; }

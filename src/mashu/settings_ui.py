@@ -25,14 +25,15 @@ _TOP_KEYS = "  ↑↓/jk move   ⏎ open   ← back   q quit   ? help"
 _LIST_KEYS = "  ↑↓/jk move   Home/End   ← back   q quit   ? help"
 _READ_KEYS = "  space/PgDn read on   b/PgUp page back   Home top   ← back   q quit   ? help"
 
+# The same order as the desktop app's Settings: state, delivery, folders, general, updates.
 _TOP_ITEMS = (
     ("Health/status", "capacity, queues, recent evidence, and work"),
     ("Bootstrap preview", "what a session opened here receives"),
+    ("Delivery limits", "how much a session receives and how large one entry may be"),
+    ("Routes", "directory trees mapped to projects or ignored"),
     ("Projects", "memory homes and their opening cost"),
     ("Topics", "rules read when one kind of work begins"),
-    ("Routes", "directory trees mapped to projects or ignored"),
-    ("Delivery limits", "how much a session receives and how large one entry may be"),
-    ("Agent approval", "whether an agent's quote of you adds or replaces a rule at once"),
+    ("General", "agent approval"),
     ("Schema/migrations", "database version and pending changes"),
 )
 
@@ -48,7 +49,7 @@ _HELP = """
   x            Projects, Topics, Routes: remove the selected one, after confirmation
   i            Routes: add an ignored path
   m            Schema/migrations: apply pending migrations, after confirmation
-  t            Agent approval: turn it on or off, after confirmation
+  t            General: turn agent approval on or off, after confirmation
   ← or Esc     go back one level
   ?            show this help
   q            quit Mashu
@@ -825,7 +826,7 @@ def _approval_page(dsn: str | None) -> None:
         if note:
             body += f"\n\n{note}"
         keys = f"  t turn it {'off' if on else 'on'}   ← back   q quit   ? help"
-        screen.paint(f"{_title('Agent approval')}\n\n{body}\n\n{keys}")
+        screen.paint(f"{_title('General')}\n\n{body}\n\n{keys}")
         key = screen.getkey()
         note = ""
         if key == "q":
@@ -905,10 +906,10 @@ def _bootstrap_page(dsn: str | None) -> None:
 _PAGES: tuple[Callable[[str | None], str | None], ...] = (
     _health_page,
     _bootstrap_page,
+    _limits_page,
+    _routes_page,
     _projects_page,
     _topics_page,
-    _routes_page,
-    _limits_page,
     _approval_page,
     _schema_page,
 )

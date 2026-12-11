@@ -162,7 +162,7 @@ ruling_supersession: ruling_id / supersedes_id / created_at / created_by
 
 **なぜ Agent に追記させないか。**Agent が試行（attempt）と判断（decision）を承認なしに追記し、有効な decision を毎回 `task_get` で返す形では、次のことが起きる。Memory の流入は User が一件ずつ通すので User の速さで頭打ちになるが、Task への流入は書き手の Agent が「次に要るか」を自分で判定するので、測定を回す Task では一日に十数件ずつ積もり、User が読んで裁ける量を超えた。件数の上限を掛けても、何を外すかは書き手が決めるので、Agent は関係のない古い決定を置き換えて枠を空け、1 件に何件分も詰め込んだ。さらに、Agent が自分で決めた測定の条件が User の決定と同じ「有効な決定」の形で返り、次のセッションはそれを合意済みの仕様として読んだ。一方で、試行の記録は要る場面で読まれず、Agent はセッションログを読みに行った。試行錯誤の正本はセッションログとプロジェクトの文書であり、Mashu に写しを持つ理由が無い。
 
-**枠の大きさは User が決める。**一つの Task が持てる有効な ruling の件数（`ruling_count`、既定 10）と、ruling 1 件の字数（`ruling_chars`、既定 120）は、設定画面の「配信量の上限」で変えられる。件数の上限を超える書き込みは、同じ書き込みで終了する（定着・上書き・取り下げ）数が足す数以上でない限り拒否する。上限は書き込み後の件数に掛け、件数を増やさない書き込みは上限を超えた状態からでも通す。User が上限を下げても、すでにある ruling は消さない。拒否は `ruling_cap_refused` として event_log に数える（15 節）。
+**枠の大きさは User が決める。**一つの Task が持てる有効な ruling の件数（`ruling_count`、既定 10）と、ruling 1 件の字数（`ruling_chars`、既定 120）は、設定画面の「配信」にある「配信量の上限」で変えられる。件数の上限を超える書き込みは、同じ書き込みで終了する（定着・上書き・取り下げ）数が足す数以上でない限り拒否する。上限は書き込み後の件数に掛け、件数を増やさない書き込みは上限を超えた状態からでも通す。User が上限を下げても、すでにある ruling は消さない。拒否は `ruling_cap_refused` として event_log に数える（15 節）。
 
 **ruling の終了は三種類に分ける。**一つの ruling は最大一度しか終了できない（DB trigger と service 層で排他を強制する）。
 
@@ -270,7 +270,7 @@ approach / open questions / blockers / next actions の本文、および Ruling
 
 Task card は Task 名・goal・statusをラベルつきで運び、approach / open questions / blockers / next actions は本文でなく存在と件数だけを示す。card は作業を開始するための state ではなく、どの Task の詳細を取得するか選ぶ索引である。各 row は MCP がそのまま `task_get` に渡せる完全な `task_id` を持ち、bootstrap 全体も「着手前に task_get」を明記する。これにより、存在を忘れて検索できない問題は card の push で防ぎ、詳細の常時注入は避ける。
 
-既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。
+既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信」にある「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。
 
 ```text
 TOTAL            4000 tokens
