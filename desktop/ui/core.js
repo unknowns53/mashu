@@ -330,13 +330,19 @@ function toast(text, kind = "ok") {
   if (kind === "ok") setTimeout(close, 3500);
 }
 
+/** PostgreSQL's refusal of a database that does not exist, in English or, from a server whose lc_messages is Japanese, in Japanese. */
+const NO_DATABASE = /database ".*" does not exist|データベース".*"は存在しません/;
+
 function fail(error) {
   const text = errorText(error);
-  const missing = /could not start/.test(text)
+  // Only the backend's own replies name the store, prefixed "database: "; an update's git or uv
+  // error can also say "Connection refused" and is shown as it is.
+  const fromStore = Boolean(error && error.reply) && text.startsWith("database: ");
+  const missing = /^could not start /.test(text)
     ? "checkout"
-    : /database ".*" does not exist/.test(text)
+    : fromStore && NO_DATABASE.test(text)
       ? "database"
-      : /Is the server running|connection refused/i.test(text)
+      : fromStore && /Is the server running|connection refused/i.test(text)
         ? "server"
         : null;
   if (missing) {
@@ -362,10 +368,22 @@ async function showSetup(missing) {
   const page = h("div", { class: "setup-page" });
   $("page").replaceChildren(page);
   if (missing === "database") {
+    const [check, place] = await Promise.all([
+      invoke("setup_check", { path: null }).catch(() => ({})),
+      invoke("checkout_get").catch(() => ({})),
+    ]);
     append(page, [
       h("h1", { class: "title", text: t("setup.database_title") }),
-      h("p", { class: "sub", text: t("setup.database_lead") }),
-      h("div", { class: "actions" }, setupButton(t("setup.database_create"), () => invoke("setup_database"))),
+      h("p", { class: "sub", text: t(check.database_named ? "setup.database_named" : "setup.database_lead") }),
+      h(
+        "div",
+        { class: "actions" },
+        check.database_named
+          ? button(t("setup.retry"), () => location.reload(), { kind: "primary" })
+          : setupButton(t("setup.database_create"), () => invoke("setup_database"))
+      ),
+      // The database is created from a checkout; without one known, pointing at it is the way on.
+      place.path ? null : usePlaceSection(place),
     ]);
     return;
   }

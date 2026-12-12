@@ -587,6 +587,7 @@ def propose(
             ),
         )
     else:
+        # proposed_by stays whoever made the proposal; an edit is recorded by its event's actor.
         cur.execute(
             """
             UPDATE memory_change
@@ -597,7 +598,7 @@ def propose(
                 successor_topic_id = %s,
                 successor_topic_name = %s, successor_topic_trigger = %s,
                 restore_reason = %s, evidence = %s,
-                conflict_ids = %s, conflict_snapshot = %s, proposed_by = %s,
+                conflict_ids = %s, conflict_snapshot = %s,
                 proposed_at = now(), version = version + 1
             WHERE change_id = %s AND status = 'pending'
             RETURNING *
@@ -621,7 +622,6 @@ def propose(
                 Jsonb(basis),
                 conflict_ids,
                 Jsonb(conflict_snapshot),
-                actor,
                 change_id,
             ),
         )
@@ -1280,8 +1280,13 @@ def decide(
     status: str,
     actor: str,
     reason: str | None = None,
+    by_agent: bool = False,
 ) -> dict[str, Any]:
-    """Decline or withdraw a proposal, retaining why it left the queue."""
+    """Decline or withdraw a proposal, retaining why it left the queue.
+
+    A replace takes its successor nomination out of the queue with it. With `by_agent` a
+    proposal whose successor is a user instruction is refused: only the user's review ends it.
+    """
     if status not in ("declined", "withdrawn"):
         raise MashuError("a memory change can be declined or withdrawn")
     if not reason or not reason.strip():
@@ -1291,6 +1296,20 @@ def decide(
     row = cur.fetchone()
     if row is None or row["status"] != "pending":
         raise MashuError("memory change is no longer pending")
+    successor = None
+    if row["successor_nomination_id"] is not None:
+        cur.execute(
+            "SELECT * FROM nomination WHERE nomination_id = %s FOR UPDATE",
+            (row["successor_nomination_id"],),
+        )
+        successor = cur.fetchone()
+    # memory_change_instructed files the user's words as a user_explicit successor, and that
+    # is the mark it leaves on a replace it queues for review.
+    if by_agent and successor is not None and successor["kind"] == "user_explicit":
+        raise MashuError(
+            "this replace carries the user's instruction and waits for their review; only the "
+            "user can decline or withdraw it"
+        )
     cur.execute(
         "UPDATE memory_change SET status = %s, decided_by = %s, decided_at = now(), "
         "decision_reason = %s "
@@ -1306,4 +1325,16 @@ def decide(
         nomination_id=row["successor_nomination_id"],
         detail={"change_id": str(change_id), "version": row["version"], "reason": reason},
     )
+    if successor is not None and successor["status"] == "pending":
+        cur.execute(
+            "SELECT 1 FROM memory_change WHERE successor_nomination_id = %s AND status = 'pending'",
+            (successor["nomination_id"],),
+        )
+        if cur.fetchone() is None:
+            nominations.decline(
+                cur,
+                successor["nomination_id"],
+                actor=actor,
+                reason=f"its replace proposal was {status}: {reason}",
+            )
     return result

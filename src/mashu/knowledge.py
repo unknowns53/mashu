@@ -75,9 +75,11 @@ class LocalVault:
     def read(self, parts: tuple[str, ...]) -> str:
         located = vault.resolve("/".join(parts), self.root)
         path = located.path if located else None
-        # Obsidian links leave off the .md that the file on disk carries.
+        # Obsidian links leave off the .md that the file on disk carries. The .md path is
+        # resolved again because a symlink of that name may lead out of the vault.
         if path is not None and not path.is_file() and not path.suffix:
-            path = path.with_name(path.name + ".md")
+            located = vault.resolve("/".join(parts) + ".md", self.root)
+            path = located.path if located else None
         if path is None or not path.is_file():
             raise MashuError(f"'{'/'.join(parts)}' is not a note in the vault")
         return path.read_text(encoding="utf-8", errors="replace")
@@ -89,6 +91,9 @@ class LocalVault:
         for path in sorted(root.rglob("*.md")):
             relative = path.relative_to(root)
             if any(part.startswith(".") for part in relative.parts):
+                continue
+            # A symlink inside the vault may still lead out of it.
+            if not path.resolve().is_relative_to(root):
                 continue
             try:
                 body = path.read_text(encoding="utf-8", errors="replace")

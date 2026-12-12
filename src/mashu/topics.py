@@ -389,16 +389,18 @@ def update_topic(
 
 def archive_topic(cur: psycopg.Cursor, topic_id: UUID, *, actor: str) -> dict[str, Any]:
     """Close an empty topic; its name stays taken so old events still read the same."""
-    cur.execute(
-        "SELECT pg_advisory_xact_lock(%s, %s)",
-        (capacity.LOCK_NAMESPACE, capacity.LOCK_ADMISSION),
-    )
+    # The row before the seat lock, the order update_topic and a replace filing into the topic
+    # take them in. The count below runs after the seat lock, so it still sees every admission.
     cur.execute("SELECT * FROM topic WHERE topic_id = %s FOR UPDATE", (topic_id,))
     current = cur.fetchone()
     if current is None:
         raise MashuError(f"no topic {topic_id}")
     if current["archived_at"] is not None:
         raise MashuError(f"topic '{current['name']}' is already archived")
+    cur.execute(
+        "SELECT pg_advisory_xact_lock(%s, %s)",
+        (capacity.LOCK_NAMESPACE, capacity.LOCK_ADMISSION),
+    )
     cur.execute(
         "SELECT count(*) AS n FROM memory "
         "WHERE topic_id = %s AND status = 'active' AND delivery = 'topic'",
@@ -562,14 +564,20 @@ def action_rules(
 
 
 def read_for_session(
-    cur: psycopg.Cursor, name: str, *, actor: str, session: UUID
+    cur: psycopg.Cursor, name: str, *, actor: str, session: UUID | None
 ) -> dict[str, Any]:
-    """The same read, recorded against the session so a later pain can tell it was read."""
+    """The same read, recorded against the session so a later pain can tell it was read.
+
+    Without a session the read is recorded with a null session, which no pain matches.
+    """
     answer = topic_rules(cur, name)
     events.record(
         cur,
         "topic_read",
         actor,
-        detail={"topic_id": str(answer["topic"]["topic_id"]), "session": str(session)},
+        detail={
+            "topic_id": str(answer["topic"]["topic_id"]),
+            "session": str(session) if session is not None else None,
+        },
     )
     return answer

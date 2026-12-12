@@ -38,7 +38,7 @@ Memory の総量を小さく保つことが、本プロジェクト設計の意�
 
 `pain_report` が candidate を作らないケースもある。一つは、規則が既に届いていたのに遵守しなかった場合である。agent はその Memory を `violated_memory_id` で指し、Mashu はこれを配信の失敗の疑いとして記録する。もう一つは、Task の記録や、CLAUDE.md、skill に書いてあったのに使われなかった場合である。agent はその場所を `ignored_task_id` か `ignored_source` で指し、Mashu は新しい規則を作らずに件数だけを数える。件数は `mashu status` の `unused` の行に出る。いずれの場合も、規則の配信方法に問題があると考える。
 
-既にある Memory の廃止、置換、復帰、配信先の移動は、User の明示的な指示があれば agent がその場で適用する。agent が自分で考えた変更は変更案（proposal）として置き、User が review で適用か却下を決定する。
+既にある Memory の廃止、復帰、配信先の移動は、User の明示的な指示があれば agent がその場で適用する。置換は、エージェントの承認がオンのときだけその場で適用し、オフ（既定）のときは変更案として置いて User の review を待つ。agent が自分で考えた変更は変更案（proposal）として置き、User が review で適用か却下を決定する。
 
 ## 導入
 
@@ -55,7 +55,7 @@ GitHub Release には、正式版ごとに Mac（Apple silicon）用の `Mashu_a
 
 Apple と Microsoft について、現時点では未署名である。Mac では、初回に「開発元を確認できない」と表示されるので、システム設定の「プライバシーとセキュリティ」で「このまま開く」をクリックする。Windows では、SmartScreen の警告から実行を許可する。
 
-初回起動時、本アプリは Mashu の本体を検索する。見つからなければ、インストールされている場所を指定するか、アプリにインストールさせるかを選ぶ画面が表示される。インストールさせる場合、アプリは git、uv、PostgreSQL が揃っていて PostgreSQL が動作しているか確認し、不足しているものと導入方法を示す。揃っていれば、空のフォルダに最新の正式版を clone し、`uv sync --extra mcp`、DB `mashu` の作成、`mashu admin migrate`（DB のスキーマを最新にする SQL の適用）を順に実行する。
+初回起動時、本アプリは Mashu の本体を検索する。見つからなければ、インストールされている場所を指定するか、アプリにインストールさせるかを選ぶ画面が表示される。インストールさせる場合、アプリは git、uv、PostgreSQL が揃っていて PostgreSQL が動作しているか確認し、不足しているものと導入方法を示す。揃っていれば、空のフォルダに最新の正式版を clone し、`uv sync --extra mcp`、DB `mashu` の作成、`mashu admin migrate`（DB のスキーマを最新にする SQL の適用）を順に実行する。途中で失敗しても、同じフォルダを指定して押し直せば続きから進む。続けられるのは、そのフォルダが同じリポジトリの clone で、手元の変更や `origin/main` に無いコミットが無いときに限る。`MASHU_DATABASE_URL` か `~/.config/mashu/database-url` が既定以外の DB を指すときは、DB を作らずに `mashu admin migrate` だけを実行する。
 
 agent への接続（MCP server と hook の登録）は、各ツールの設定ファイルを書き換えるので、アプリでは実行しない。[Agent に接続](#agent-に接続) の手順で設定する。
 
@@ -172,7 +172,7 @@ Project は、Hermes のホームの `mashu-channels.json` で、スレッドか
 }
 ~~~
 
-Task、Agent、SendMessage の呼び出しは、組み込みの `delegate` action として扱う。それ以外の tool や、Bash のコマンドから action を判定する規則は、インストールごとに違うのでリポジトリ外に配置する。既定のファイルは `.mashu-guard-actions` で、別の場所を使うときは `MASHU_GUARD_ACTIONS` で指定する。一行に一つの規則を `action 名`、`subject`、`式` の順に書く。subject が `tool` なら tool の名前全体と照合し、`command` なら正規表現として Bash のコマンドと照合する。壊れた行は、その行だけ無視される。
+Task、Agent、SendMessage の呼び出しは、組み込みの `delegate` action として扱う。それ以外の tool や、Bash のコマンドから action を判定する規則は、インストールごとに違うのでリポジトリ外に配置する。既定のファイルは `.mashu-guard-actions` で、別の場所を使うときは `MASHU_GUARD_ACTIONS` で指定する。一行に一つの規則を `action 名`、`subject`、`式` の順に書く。subject が `tool` なら tool の名前全体と照合する。hook はその tool の呼び出しでしか起動しないので、`tool` 規則で照合する tool の名前は上の `matcher` にも足す（例: `Task|Agent|SendMessage|Bash|mcp__some-server__start_task`）。subject が `command` なら正規表現として Bash のコマンドと照合する。壊れた行は、その行だけ無視される。
 
 ~~~text
 delegate tool mcp__some-server__start_task
@@ -190,12 +190,12 @@ remote-shell command \b(cluster-wrapper|scheduler-cmd)\b
 | OAuth | claude.ai のカスタムコネクタ、Claude Code の `claude mcp add --transport http` | `MASHU_LOGIN_PASSWORD`。サインインの途中で Mashu のページが開き、このパスワードで承認する |
 | 固定の bearer token | Claude Code の `.mcp.json` など、ヘッダーを送れる client | `MASHU_HTTP_TOKEN`（32 文字以上）。`Authorization: Bearer <token>` で送る |
 
-OAuth のクライアント登録、認可コード、access token、refresh token は、どれも `MASHU_AUTH_SECRET` で署名した値で、サーバーは何も保存しない。再起動しても、インスタンスが 0 台に縮んでもサインインは切れない。`MASHU_AUTH_SECRET` を変えると、すべての client がサインインし直しになる。refresh token を一つずつ失効させる手段は無い。登録できる戻り先は claude.ai の `https://claude.ai/api/mcp/auth_callback` と、loopback（`localhost`、`127.0.0.1`）だけである。
+OAuth のクライアント登録、認可コード、access token、refresh token は、どれも `MASHU_AUTH_SECRET` で署名した値である。サーバーが保存するのは交換済みの認可コードの hash（`oauth_code_used` 表）だけで、同じ認可コードの二度目の交換を拒否する。再起動しても、インスタンスが 0 台に縮んでもサインインは切れない。`MASHU_AUTH_SECRET` を変えると、すべての client がサインインし直しになる。refresh token を一つずつ失効させる手段は無い。登録できる戻り先は claude.ai の `https://claude.ai/api/mcp/auth_callback` と、loopback（`localhost`、`127.0.0.1`）だけである。
 
 導入は次の順に行う。
 
-1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す
-2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）
+1. DB を用意する。Neon や Supabase などで空の DB を作り、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移すときは、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す。置いてあるサーバーを新しい版にするときも、先に手元から同じ `mashu admin migrate` を当てる
+2. サーバーを置く。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run なら `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で置き、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）。`.git-banned-patterns` はイメージに入らない（`.dockerignore` で除外している）ので、禁止パターンのファイルを secret としてファイルで mount し、その場所を `MASHU_BANNED_PATTERNS` に設定する。設定しないと、本名やホームのパスを含む書き込みも検査されずに通る
 3. ナレッジをドライブから読ませるときは、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを閲覧者として共有する。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵のファイルは作らない
 4. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入れる。Claude Code ではリポジトリの `.mcp.json` に次を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを加える
 5. 手元の Mac と Windows も同じ DB を見るように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で書く。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルは全部が読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むので、登録し直さなくてよい。それ以外の値を設定している登録は、そちらが優先される
@@ -221,8 +221,9 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 | `MASHU_LOGIN_PASSWORD` | OAuth のサインインを承認するパスワード |
 | `MASHU_HTTP_TOKEN` | 固定の bearer token。使わないなら設定しない |
 | `MASHU_AGENT` | 書き込みの記録に残る名前。`Dockerfile` の既定は `claude@cloud` |
+| `MASHU_BANNED_PATTERNS` | 禁止パターンのファイルの場所。mount した secret のパス |
 
-書き込みは `MASHU_AGENT` の名前で記録されるので、手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシンを含めると、どのマシンから来た記録か区別できる。リモートのサーバーは Project のフォルダで起動しないので、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスなので、リモートだけで使うセッションでは動かない。CLAUDE.md に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節の行を置く。
+書き込みは `MASHU_AGENT` の名前で記録されるので、手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシンを含めると、どのマシンから来た記録か区別できる。リモートのサーバーは Project のフォルダで起動しないので、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスなので、リモートだけで使うセッションでは動かない。リモートのサーバーは会話を区別できないので、セッションが topic を読んだかどうかは記録せず、`pain_report` の配信失敗の内訳では不明に数える。tool の説明に載る上限の数字は、サーバーが起動したときの値のままになる。CLAUDE.md に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節の行を置く。
 
 ## 日々の使い方
 
@@ -242,10 +243,10 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 |---|---|
 | 判断待ち（Inbox） | candidate、Memory change proposal、close の提案を一覧に並べる。candidate の採用、却下、保留と文面の編集、proposal の適用、却下、取り下げ、close の提案の受け入れ。topic へ採用するときは、その場で新しい topic を作成できる |
 | メモリ（Memory） | active と retired の Memory、Temporary Context、Topic、痛みの記録（Ledger）の一覧と検索。痛みの記録はここから新しく記録できる。根拠と revision を表示する。直接の登録、本文と理由の編集、配信先の変更、retire と復元、Temporary Context との相互変換 |
-| 作業（Work） | active、dormant、closed の Task と Project。Task の作成、編集、lease（活動期限）の延長、close、reopen と、Project の作成、編集、削除、フォルダの追加と削除。Project は作成のときにフォルダも登録できる。検索欄に ruling や decision の ID（先頭の 8 桁でよい）か語を入れると、選んだ Task の詳細の中で当たった項目と Current State の欄に色が付き、畳まれた項目は開いて、最初に当たった項目まで表示が移る |
+| 作業（Work） | active、dormant、closed の Task と Project。Task の作成、編集、lease（活動期限）の延長、休止（その場で dormant にする）、close、reopen と、Project の作成、編集、削除、フォルダの追加と削除。Project は作成のときにフォルダも登録できる。検索欄に ruling や decision の ID（先頭の 8 桁でよい）か語を入れると、選んだ Task の詳細の中で当たった項目と Current State の欄に色が付き、畳まれた項目は開いて、最初に当たった項目まで表示が移る |
 | 設定（Settings） | 「状態」（容量、件数、知識があったのに起きた失敗）、「配信」（Bootstrap preview と配信量の上限）、「フォルダ」（Project の割当と、どの Project にも属さない「無視するフォルダ」の編集）、「一般」（エージェントの承認のオンオフ、ログイン時の起動、表示の言語）、「更新」（バージョンと更新、migration の適用） |
 
-編集は、詳細の表示をその場で入力欄に変えて行う。⌘/Ctrl + Enter で保存し、Esc で取り消す。一覧は ↑↓ か j/k で移動し、/ で検索欄へ移る。retire した規則を書き戻す操作、似た Task がある中での Task の作成、削除、migration の適用は、理由や候補を見せて確認してから実行する。Bootstrap preview は入力したディレクトリで開くセッションに配信される内容を示し、TUI と同様に記録される。設定の「状態」にある「知識があったのに起きた失敗」は、メモリ、タスク、指示ファイルに知識があったのに起きた失敗を新しい順に並べ、知識があった場所と、同じ場所が名指された件数を示す。メモリとタスクはそこから開ける。ウィンドウを閉じてもトレイに残り、トレイのアイコンか、macOS では Dock のアイコンを押すと再び開く。終了するときはトレイのメニューの Quit を使う。設定の「起動」で「ログイン時に起動」にチェックを入れると、ログインのたびにアプリが起動する。表示の言語は日本語と英語を切り替えられる。CLI と TUI の文言は英語だけである。
+編集は、詳細の表示をその場で入力欄に変えて行う。⌘/Ctrl + Enter で保存し、Esc で取り消す。一覧は ↑↓ か j/k で移動し、/ で検索欄へ移る。retire した規則を書き戻す操作、似た Task がある中での Task の作成、削除、migration の適用は、理由や候補を見せて確認してから実行する。Bootstrap preview は入力したディレクトリで開くセッションに配信される内容を示す。TUI の preview と違い、配信の記録は残さない。設定の「状態」にある「知識があったのに起きた失敗」は、メモリ、タスク、指示ファイルに知識があったのに起きた失敗を新しい順に並べ、知識があった場所と、同じ場所が名指された件数を示す。メモリとタスクはそこから開ける。ウィンドウを閉じてもトレイに残り、トレイのアイコンか、macOS では Dock のアイコンを押すと再び開く。終了するときはトレイのメニューの Quit を使う。設定の「起動」で「ログイン時に起動」にチェックを入れると、ログインのたびにアプリが起動する。表示の言語は日本語と英語を切り替えられる。CLI と TUI の文言は英語だけである。
 
 TUI は四つの領域（Attention、Memories、Work、Settings & health）を持ち、デスクトップアプリとほぼ同じことができる。矢印か j/k で移動し、Enter で開き、Esc か ← で一段戻る。q はどの画面からでも Mashu を終了し、? はその画面のキーの説明を出す。`e` で編集欄が開くので、その場で直して Enter で保存する。`VISUAL` か `EDITOR` を設定していれば、そのエディタで開く。
 
@@ -271,7 +272,7 @@ mashu remember "Keep the win rate between 40 and 60 percent" --topic difficulty
 
 配信先は、何も指定しなければ always、`--project` を指定すれば project、`--topic` を指定すれば topic になる。`--project` を繰り返すと、その規則は指定したすべての Project に届く。配信先の違いは[配信の仕組み](#配信の仕組み)で説明する。
 
-期限付きの条件は `--until` で Temporary Context として登録する。review は不要で、期限が来ると無効になる。期限は最長 14 日で、`--until` は `--project`、`--delivery`、`--topic`、`--force` と一緒には使えない。TUI の Memories で `c` を押すと、always か project の Memory と Temporary Context を相互に変換できる。topic の Memory は発動条件を、複数の Project に届く Memory はほかの Project を失うので、変換できない。
+期限付きの条件は `--until` で Temporary Context として登録する。review は不要で、期限が来ると無効になる。期限は最長 14 日で、`--until` は `--project`、`--delivery`、`--topic`、`--force`、`--why` と一緒には使えない。TUI の Memories で `c` を押すと、always か project の Memory と Temporary Context を相互に変換できる。複数の Project に届く Memory と Temporary Context は、届く Project をすべて保ったまま変換される。topic の Memory は発動条件を失うので変換できない。
 
 ~~~bash
 mashu remember "The staging host is down" --until 2d
@@ -360,7 +361,6 @@ topic の本文と source、Task の approach、open questions、blockers、next
 Memory               2000 token（always は 800 まで。各 Project は always と合わせて 2000 まで）
 Task cards            800 token / session（1 Task 200。入りきらない Task は名前だけを 200 まで）
 Task detail           800 token / Task（常時は配信しない）
-Decisions in force    800 token / Task（task_get が全文に足して返す。常時は配信しない）
 Topic body            800 token / topic（常時は配信しない）
 Temporary Context     400 token
 ~~~
@@ -449,7 +449,7 @@ mashu task touch 1a2b3c4d
 
 Task の Current State は goal、approach、status、open questions、blockers、next actions からなる。Task が次のセッションへ渡すのは、この Current State と、User の裁定（ruling）と、artifact（外部成果物の場所）だけである。ruling は User がその作業について決めたことで、agent は User の言葉の原文を添えないと書けない。取り下げにも、その ruling についての User の言葉が要る。試したことや見つけたこと、測定、退けた案はプロジェクトの文書に書き、artifact で指す。agent が書いた過去の attempt と decision は消さずに残り、`mashu task show` や GUI で読めるが、agent には返らない。close のときの checkpoint は履歴として別に残る。
 
-- open な Task は、活動が 14 日途切れると dormant になり、bootstrap から外れる。`mashu task touch` で活動期限を延長すると戻る
+- open な Task は、活動が 14 日途切れると dormant になり、bootstrap から外れる。`mashu task touch` で活動期限を延長すると戻る。デスクトップアプリの「休止にする」は、活動期限をその場で切らせて dormant にする
 - User は CLI、TUI、デスクトップアプリで Task を作り、touch し、close し、reopen し、Current State を修正できる
 - agent は MCP で Current State と履歴を記載する
 
@@ -500,7 +500,7 @@ User が配信先の変更を指示した      → memory_redeliver
 
 ## コマンド一覧
 
-各コマンドの詳しい使い方は `mashu <コマンド> --help` で読める。ID は一覧が表示する先頭 8 文字か、4 文字以上の一意な前方一致で指定できる。
+各コマンドの詳しい使い方は `mashu <コマンド> --help` で読める。ID は一覧が表示する先頭 8 文字か、4 文字以上の一意な前方一致で指定できる。User の決定にあたるコマンド（`remember`、`retire`、`restore`、`revise`、`deliver`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。`review --withdraw-change` は端末が無くても使えるが、そのときは User の指示で queue された replace を取り下げられない。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
 
 | コマンド | 役割 |
 |---|---|
@@ -522,7 +522,7 @@ User が配信先の変更を指示した      → memory_redeliver
 | `mashu task` | Task を一覧し、編集する |
 | `mashu guard ACTION` | ACTION に結びついた topic の規則を表示する。PreToolUse hook が呼ぶ |
 | `mashu serve` | MCP server を起動する。`--http` で Streamable HTTP の server になる |
-| `mashu desktop-backend` | デスクトップアプリが子プロセスとして起動する |
+| `mashu desktop-backend` | デスクトップアプリが子プロセスとして起動する。アプリは `MASHU_DESKTOP_APP=1` を付けて起動し、これが無い backend はエージェントの承認をオンにする要求を拒否する |
 | `mashu admin migrate` | 未適用の migration を実行する |
 | `mashu admin merge-from SOURCE` | 別のマシンの DB の記録を、id と履歴を保ったまま今の DB へ写す。同じ名前の Project と topic は一つにまとめる。`--apply` を付けるまでは件数を表示するだけ |
 
@@ -556,7 +556,7 @@ User が配信先の変更を指示した      → memory_redeliver
 4. 手元でリリースビルドしたときは、そのアプリがある checkout の `mashu`
 5. PATH と `~/.local/bin` にある `mashu`。checkout の `.venv` への symlink なら、その checkout を更新の対象にする
 
-どれも見つからなければ、[デスクトップアプリから導入](#デスクトップアプリから導入)で説明した最初の画面を出す。checkout はあるのに DB が無いときは「データベースを作成」を、PostgreSQL に接続できないときは「再試行」を出す。
+どれも見つからなければ、[デスクトップアプリから導入](#デスクトップアプリから導入)で説明した最初の画面を出す。checkout はあるのに DB が無いときは「データベースを作成」を、PostgreSQL に接続できないときは「再試行」を出す。アプリが checkout を知らないときは backend が報告する checkout を使い、それも分からなければ同じ画面で checkout を指定できる。接続先が既定以外の DB なら、作成せずに案内だけを出す。
 
 毎時 0 分と、更新ボタンを押したときに DB を読み、review を待つ candidate、proposal、close の提案が増えると OS の通知を出す。Neon のような DB は 5 分問い合わせがないと計算資源を止めるので、それより短い間隔で読み続けて止まらなくなることを避けている。時刻を区切りにそろえるのは、同じ DB を使う複数のマシンが別々の時刻に起こさないためである。トレイのアイコンのツールチップに、それぞれの件数を出す。画面の文言は `desktop/ui/i18n.js` の辞書にまとめてあり、キーは DB と CLI で使う名前（`admit`、`dormant` など）である。
 
@@ -564,13 +564,13 @@ User が配信先の変更を指示した      → memory_redeliver
 
 ### 更新
 
-アプリは起動時と一日ごとに origin のリリースのタグを確認し、アプリか checkout より新しい正式版があれば、ナビゲーションの下に通知を出す。設定の「バージョン」の「更新」を押すと、backend を止めたまま以下の作業を順に実行する。
+アプリは起動時と一日ごとに origin のリリースのタグを確認し、アプリか checkout より新しい正式版があれば、ナビゲーションの下に通知を出す。手元でビルドしたアプリは checkout の版だけで判定し、backend の版が取れないときは通知しない。設定の「バージョン」の「更新」を押すと、backend を止めたまま以下の作業を順に実行する。
 
 1. checkout の main をそのタグまで fast-forward する
 2. `uv sync --extra mcp` と `mashu admin migrate` を実行する
 3. アプリを GitHub Release の配布物で入れ替えて、再起動する
 
-checkout に commit していない変更があるとき、main 以外のブランチにいるとき、main にタグに無いコミットがあるときは、何も変えずに理由を示す。途中で失敗しても、もう一度「更新」を押せば続きから進む。手元でビルドしたアプリは checkout だけを更新するので、アプリは `cargo run` で起動し直す。Windows のアプリは backend を `.venv\Scripts\python.exe -m mashu` で起動する。MCP server を `mashu.exe` で登録した agent のセッションが開いていると `uv sync` が失敗するので、そのセッションを閉じてから更新するか、[MCP server を登録する](#mcp-server-を登録する)の手順で `python.exe` から登録し直す。
+checkout に commit していない変更があるとき、main 以外のブランチにいるとき、main にタグに無いコミットがあるときは、何も変えずに理由を示す。途中で失敗しても、もう一度「更新」を押せば続きから進む。手元でビルドしたアプリは、リリースビルドも含めて checkout だけを更新するので、アプリはビルドし直して起動する。Windows のアプリは backend を `.venv\Scripts\python.exe -m mashu` で起動する。MCP server を `mashu.exe` で登録した agent のセッションが開いていると `uv sync` が失敗するので、そのセッションを閉じてから更新するか、[MCP server を登録する](#mcp-server-を登録する)の手順で `python.exe` から登録し直す。
 
 アプリからの更新は、各段階、`mashu admin migrate` の出力、失敗の理由を `update.log` に追記する。場所は、Mac では `~/Library/Application Support/dev.mashu.desktop/update.log`、Windows では `%APPDATA%\dev.mashu.desktop\update.log` である。Windows のインストーラはアプリの終了後に動作し、その成否は画面に表示されないので、アプリを入れ替えた次の起動時に、起動したバージョンを記録する。`update.log` に書き込めないときは、更新を開始しない。スクリプトによる更新は、進捗を端末に表示し、`update.log` には記録しない。
 
@@ -625,7 +625,7 @@ main への push と pull request では、GitHub Actions の CI（`.github/work
 
 バージョンに `-` を含むタグは、プレリリースとして公開し、Latest にしない。アプリの updater は Latest のリリースの `latest.json` を読むので、プレリリースを公開しても、利用者が更新で受け取るものは変わらない（[更新](#更新)を参照）。正式なリリースを公開すると、`-` より前のバージョンがそれと同じか古いプレリリースは、`--pre` でも選ばれなくなる。そのため CI は、v で始まるそれらのプレリリースをタグごと削除する。たとえば `v4.2.0` を公開すると `v4.2.0-beta.1` は削除され、`v4.2.1-beta.1` は残る。
 
-アプリの updater は、`tauri.conf.json` の公開鍵で配布物の署名を確認する。秘密鍵はリポジトリの secret `TAURI_SIGNING_PRIVATE_KEY` に置き、パスフレーズを付けたときは `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` にも置く。無いとアプリのビルドが失敗する。
+タグの CI は、`tauri.conf.json` の updater の endpoint を、ビルドしたリポジトリの `latest.json` に書き換える。fork でリリースするときは、自分の鍵の公開鍵を `tauri.conf.json` の `pubkey` に置き、下の secret も自分の秘密鍵にする。アプリの updater は、`tauri.conf.json` の公開鍵で配布物の署名を確認する。秘密鍵はリポジトリの secret `TAURI_SIGNING_PRIVATE_KEY` に置き、パスフレーズを付けたときは `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` にも置く。無いとアプリのビルドが失敗する。
 
 ### 仕様を変えるとき
 

@@ -166,9 +166,9 @@ ruling_supersession: ruling_id / supersedes_id / created_at / created_by
 
 **ruling の終了は三種類に分ける。**一つの ruling は最大一度しか終了できない（DB trigger と service 層で排他を強制する）。
 
-- **取り下げ（`withdraw_rulings` → `ruling_withdrawal`）** — User が決定そのものを撤回したとき。取り下げる ruling ごとに、その ruling についての User の言葉を求める。同じ書き込みで足す ruling と同じ言葉を使った取り下げは拒否する。一つの指示で ruling を足し、関係のない ruling を追い出す形を防ぐためである
+- **取り下げ（`withdraw_rulings` → `ruling_withdrawal`）** — User が決定そのものを撤回したとき。取り下げる ruling ごとに、その ruling についての User の言葉を求める。同じ書き込みで足す ruling と同じ言葉を使った取り下げは拒否する。一つの指示で ruling を足し、関係のない ruling を追い出す形を防ぐためである。言葉が同じかどうかは、NFKC で正規化し、空白の連続を一つにし、前後の空白と末尾の句読点を除いて比べる
 - **定着・完了（`settle_rulings` → `ruling_settlement`）** — 採択された仕様がコード・文書・スキル・Memory など外部の正本に落ちたとき、または一回限りの手順指示が完了したとき。移した先や完了の根拠を `settled_in`（commit・ファイル・文書・memory ID 等。ホームディレクトリは `~` 化）に必須で記録する。退けた案や未反映の制約はコードに痕跡が残らないため、文書に明記して参照先を付けない限り定着させない
-- **上書き（`rulings[].supersedes` → `ruling_supersession`）** — 同じ Task の新しい ruling が古い ruling を更新するとき。新しい ruling 側に User の言葉が必須であり、新旧の因果リンクを保持する
+- **上書き（`rulings[].supersedes` → `ruling_supersession`）** — 同じ Task の新しい ruling が古い ruling を更新するとき。新しい ruling 側に User の言葉が必須であり、新旧の因果リンクを保持する。新しい ruling 1 件が上書きできる古い ruling は 1 件までで、どれを上書きするかの関係そのものは Mashu には確かめられない。上限によって、一つの言葉で終わらせられる ruling の数を抑える
 
 **`task_get` は有効な ruling をすべて、User の言葉つきで返す。**上限の件数までしか無いので切り詰めない。言葉を必ず並べるのは、ruling の文が User の言ったことより広い条件を含みうるからで、読む側が言葉と照らせることだけが、その広がりへの備えになる。`task_search` も ruling を User の言葉つきで探し、有効なものを先頭に、`status` と `settled_in` / `superseded_by` を添えて返す。閉じた Task や別の Task で User が決めた事項と、その定着先を引くためで、日本語の短い語には pg_trgm の類似度がほぼ 0 になるので、語をすべて含むかどうかで当てる。
 
@@ -215,7 +215,7 @@ mashu task close                     決定の画面。open な Task を一覧�
 mashu task close <id>... --outcome   outcome: completed / abandoned / superseded
 ```
 
-close 時は最終 checkpoint を固定して残し、Task を bootstrap から除外する。state のスナップショットを保存するのはこのときだけで、行は終了時点の Current State と、`closed as <outcome>: <理由>` の what_changed を持つ（5.6 節）。理由は提案と同じく 500 字までで、接頭辞を足して what_changed の上限 500 字を超える分は what_changed の写しだけを切り詰める。全文は task の close_reason に残る。ruling / artifact と過去の記録は保持する。closed の再開は `mashu task reopen <id>`（User のみ）。
+close 時は最終 checkpoint を固定して残し、Task を bootstrap から除外する。state のスナップショットを保存するのはこのときだけで、行は終了時点の Current State と、`closed as <outcome>: <理由>` の what_changed を持つ（5.6 節）。理由は提案と同じく 500 字までで、接頭辞を足して what_changed の上限 500 字を超える分は what_changed の写しだけを切り詰める。全文は task の close_reason と、`task_closed` の event の detail に残る。reopen は close_reason を空にするが、event の全文は残る。ruling / artifact と過去の記録は保持する。closed の再開は `mashu task reopen <id>`（User のみ）。
 
 ### 6.1 Close Proposal — 判定は渡さない、転記だけ消す
 
@@ -231,7 +231,7 @@ close 時は最終 checkpoint を固定して残し、Task を bootstrap から�
 
 close を User に強制すると、忘れられた Task が、事実と合わなくなった state を永久に push し続ける。かといって沈黙を完了と解釈すれば、Agent に終了判定をさせないという 6 節の原則が裏口から破れる。この間を lease で取る。
 
-open な Task は `last_activity_at` と `active_until` を持つ。`task_checkpoint` / User の state 編集と `task touch` が lease を延長する。既定は 14 日とし、計算のキュー待ちや査読待ちで正当に週単位の空白が生じる研究のリズムに対して短すぎるかどうかは、reactivate の頻度（15 節）で較正する。
+open な Task は `last_activity_at` と `active_until` を持つ。`task_checkpoint` / User の state 編集と `task touch` が lease を延長する。逆に、デスクトップアプリの休止（`task.pause`）は `active_until` を現在より前にして、その場で dormant にする。既定は 14 日とし、計算のキュー待ちや査読待ちで正当に週単位の空白が生じる研究のリズムに対して短すぎるかどうかは、reactivate の頻度（15 節）で較正する。
 
 **dormant は保存された状態ではなく、導出される状態である。**
 
@@ -270,7 +270,7 @@ approach / open questions / blockers / next actions の本文、および Ruling
 
 Task card は Task 名・goal・statusをラベルつきで運び、approach / open questions / blockers / next actions は本文でなく存在と件数だけを示す。card は作業を開始するための state ではなく、どの Task の詳細を取得するか選ぶ索引である。各 row は MCP がそのまま `task_get` に渡せる完全な `task_id` を持ち、bootstrap 全体も「着手前に task_get」を明記する。これにより、存在を忘れて検索できない問題は card の push で防ぎ、詳細の常時注入は避ける。
 
-既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信」にある「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。
+既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信」にある「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。TOTAL に入る Memory・Task cards・名前だけの行（card overflow）・Temporary は、和も TOTAL を超える値にできず、超える保存は拒否する。bootstrap はこの上限を理由に配信を削らない。
 
 ```text
 TOTAL            4000 tokens
@@ -364,7 +364,7 @@ mashu task close <id>... [--outcome ...] / reopen <id>
 mashu pain --prevention-kind {rule,work} [--task <id>]   9 節の二つの形
 ```
 
-dashboard は Attention / Memories / Work / Settings & health の四領域を持ち、各画面から戻るたびに件数を再集計する。Attention は review、close proposal、dormant Task を扱う。Work は active / dormant / closed Task と Project を閲覧・検索し、Current State、proposal、全履歴、artifact を表示する。User は Task の create / touch / close / reopen に加え、open Task の名前・所属 Project・Current State と Project の名前を編集できる。編集入力は現在値を入力バッファへ入れて開き、全文の再入力ではなく既存値の部分修正として扱う。現在値を人が訂正する経路であり、ruling・checkpoint・artifact と過去の記録は編集しない。Settings & health は status、現在の cwd に対する bootstrap preview、Project と route の作成・編集・削除、配信量の上限、エージェントの承認のオンオフ、migration を扱う。
+dashboard は Attention / Memories / Work / Settings & health の四領域を持ち、各画面から戻るたびに件数を再集計する。Attention は review、close proposal、dormant Task を扱う。Work は active / dormant / closed Task と Project を閲覧・検索し、Current State、proposal、全履歴、artifact を表示する。User は Task の create / touch / close / reopen（デスクトップアプリでは休止も）に加え、open Task の名前・所属 Project・Current State と Project の名前を編集できる。編集入力は現在値を入力バッファへ入れて開き、全文の再入力ではなく既存値の部分修正として扱う。現在値を人が訂正する経路であり、ruling・checkpoint・artifact と過去の記録は編集しない。Settings & health は status、現在の cwd に対する bootstrap preview、Project と route の作成・編集・削除、配信量の上限、エージェントの承認のオンオフ、migration を扱う。
 
 Work の `c` は選択中の Task だけを同じ close decision screen で開く。専用一覧、Work、CLI の `task close <id> --outcome ...` は、明示 outcome と proposal acceptance を別操作にする。proposal acceptance は画面に出した proposal と state を transaction 内で再照合する。stale 確認は proposal を受理するときだけで、reason の入力中に Ctrl+C を受けたら変更しない。
 
@@ -376,17 +376,18 @@ Work の `c` は選択中の Task だけを同じ close decision screen で開�
 
 ## 13. スキーマ
 
-Memory の 12 表と Project State の 12 表に、両者が使う 2 表を加えて 26 表。
+Memory の 13 表と Project State の 12 表に、両者が使う 3 表を加えて 28 表。
 
 ```text
 Memory:        project route ledger trace memory memory_project memory_revision topic
-               nomination memory_change temporary_context event_log
+               nomination memory_change temporary_context temporary_context_project event_log
 
 Project State: task task_state task_checkpoint task_close_proposal
                ruling ruling_withdrawal ruling_settlement ruling_supersession artifact_reference
                attempt decision decision_supersession（記録。もう書かない）
 
 共通:          setting（User が変えた上限） schema_migration（適用済みの migration）
+               oauth_code_used（交換済みの OAuth 認可コードの hash）
 ```
 
 `ledger` は `prevention_kind` と `filed_task` を持ち（9 節）、CHECK が両者を結ぶ（`filed_task` が非 NULL なら `prevention_kind='work'`）。`ledger` の行は append-only なので、**提出先は行が書かれる前に決まり、後から書き込むことはできない**。矛盾した行を後から直す手段が無いことが、規約ではなく制約で持つ理由である。`ledger` の `ignored_task_id`、`ignored_decision_id`、`ignored_source`（有ったのに使われなかった知識の場所、15 節）は、decision だけを指す行を CHECK で拒む。`ignored_decision_id` は過去の decision を指す CLI 用の引数として残り、MCP の `pain_report` は受け取らない。`memory`、`memory_revision`、`nomination`、`temporary_context` の本文は、空白しか含まない値を CHECK で拒む。

@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 
-from mashu import memories, memory_changes, nominations, projects, temporary, topics
+from mashu import capacity, memories, memory_changes, nominations, projects, temporary, topics
 from mashu.errors import ChangedSinceReadError, MashuError
 
 #: The kind a person's own retirement records. superseded and relocated are recorded by the
@@ -259,6 +259,14 @@ def edit_memory(
             do_revise()
             result = do_deliver()
         else:
+            # Other writers take the Memory row, then the retirement lock, then the seat lock.
+            # set_delivery takes the seat lock before revise takes the retirement lock, so the
+            # row and the retirement lock are taken first to keep that order.
+            memories._require_active(cur, memory_id)
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(%s, %s)",
+                (capacity.LOCK_NAMESPACE, capacity.LOCK_RETIREMENT),
+            )
             do_deliver()
             result = do_revise()
     elif body_changed:
@@ -627,10 +635,12 @@ def edit_change(
     if successor_content is not None:
         if op != "replace":
             raise MashuError("only a replace proposal has replacement wording to edit")
-        revised = nominations.revise(
-            cur, shown["successor_nomination_id"], content=successor_content, actor=actor
-        )
-        successor_version = revised["version"]
+        # The form sends the wording whatever was edited; unchanged, the successor stays as read.
+        if successor_content.strip() != shown["successor"]["content"]:
+            revised = nominations.revise(
+                cur, shown["successor_nomination_id"], content=successor_content, actor=actor
+            )
+            successor_version = revised["version"]
 
     settings_arg: dict[str, Any] | None = None
     if delivery is not None:
@@ -639,6 +649,12 @@ def edit_change(
         settings_arg = _change_settings(
             cur, delivery=delivery, project_name=project_name, topic=topic
         )
+        # The form sends the delivery whatever was edited. An always form carries no project,
+        # so the stored settings, home project included, stay when the delivery is the same.
+        stored = memory_changes.requested_settings(shown)
+        if stored is not None and stored["delivery"] == settings_arg["delivery"]:
+            if settings_arg["delivery"] == "always" or settings_arg == stored:
+                settings_arg = None
 
     return _repropose(
         cur,

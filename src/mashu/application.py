@@ -28,14 +28,15 @@ DELIVERY_FAILURE_ROUTES = ("pushed", "topic_unread", "topic_read", "guard", "unk
 
 # How the rule behind a delivery_failure_suspected event reached the session. A topic rule that
 # failed unread points at its trigger; one that failed after being read points at its wording,
-# so the two are counted apart (memory 10). An unread topic linked to an action is the one the
-# PreToolUse hook stands behind, so it counts as guard. event_log is never rewritten, and its
-# older rows name project delivery by its former value 'scope'.
+# so the two are counted apart (memory 10). A remote server cannot tell conversations apart and
+# records no reading either way, which counts as unknown. An unread topic linked to an action
+# is the one the PreToolUse hook stands behind, so it counts as guard. event_log is never
+# rewritten, and its older rows name project delivery by its former value 'scope'.
 FAILURE_ROUTE_SQL = """CASE
     WHEN detail->>'delivery' IN ('always', 'project', 'scope') THEN 'pushed'
     WHEN detail->>'delivery' = 'guard' THEN 'guard'
     WHEN detail->>'topic_read' = 'true' THEN 'topic_read'
-    WHEN detail->>'topic_action' IS NOT NULL THEN 'guard'
+    WHEN detail->>'topic_action' IS NOT NULL AND detail->>'topic_read' = 'false' THEN 'guard'
     WHEN detail->>'topic_read' = 'false' THEN 'topic_unread'
     ELSE 'unknown'
 END"""
@@ -457,6 +458,9 @@ def update_route(
     actor: str,
 ) -> dict[str, Any]:
     """Edit both parts of a route as one application operation."""
+    # Held before the project is read, so a removal cannot archive it between the read and the
+    # write; routing.update_route takes the same lock again, which is a no-op.
+    capacity.lock(cur)
     project_id = projects.require_project(cur, project_name)["project_id"] if project_name else None
     return routing.update_route(
         cur,

@@ -49,6 +49,14 @@ NESTED = (
     ("task_card_capacity", "task_detail_capacity"),
 )
 
+#: The shares bootstrap delivers side by side; together they must fit in total_capacity.
+SIBLING_SHARES = (
+    "memory_capacity",
+    "project_capacity",
+    "card_overflow_capacity",
+    "temporary_capacity",
+)
+
 
 def _stored(cur: psycopg.Cursor) -> dict[str, int]:
     # A store that has not taken the migration yet runs on the defaults.
@@ -91,6 +99,8 @@ def set_limits(
     """Set several limits at once; None returns one to its default.
 
     They are checked together, so a share and the whole it sits in can move in one save.
+    The four shares bootstrap delivers beside each other (SIBLING_SHARES) must also add up to
+    no more than total_capacity, so a full bootstrap cannot exceed it.
     A limit below what is delivered now is accepted: writes that add to that share are then
     refused, and writes that shrink it still pass (capacity._judge).
     """
@@ -115,6 +125,14 @@ def set_limits(
         for share, whole in NESTED
         if after[share] > after[whole]
     ]
+    if set(changes) & {*SIBLING_SHARES, "total_capacity"}:
+        shares = sum(after[name] for name in SIBLING_SHARES)
+        if shares > after["total_capacity"]:
+            parts = ", ".join(f"{name} {after[name]}" for name in SIBLING_SHARES)
+            problems.append(
+                f"{parts} add up to {shares}, which may not exceed total_capacity "
+                f"({after['total_capacity']})"
+            )
     if problems:
         raise MashuError("; ".join(problems))
     for name, value in changes.items():

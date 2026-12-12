@@ -393,7 +393,11 @@ def _project(cur: Any, name: str | None) -> tuple[UUID | None, str | None, bool]
     return project_id, row["name"] if row else None, routed
 
 
-def build_server(**options: Any) -> Any:
+#: The most tasks, and separately rulings, one task_search answers with.
+TASK_SEARCH_LIMIT = 50
+
+
+def build_server(*, http: bool = False, **options: Any) -> Any:
     """Build the MCP server used by an agent session.
 
     `options` reach MCPServer as they are; the remote server passes its OAuth settings here.
@@ -402,8 +406,10 @@ def build_server(**options: Any) -> Any:
 
     server = MCPServer(name="mashu", instructions=INSTRUCTIONS, **options)
     limits = _limits()
-    # Each client session runs its own stdio server process, so one id per build names it.
-    session = uuid4()
+    # Each client session runs its own stdio server process, so one id per build names it. Over
+    # HTTP one server answers every client and each request stands alone, so no id can say
+    # which requests came from one session, and none is given.
+    session = None if http else uuid4()
 
     @server.tool()
     def session_bootstrap(project: str | None = None) -> dict[str, Any]:
@@ -650,7 +656,10 @@ def build_server(**options: Any) -> Any:
         topic_source: str | None = None,
     ) -> dict[str, Any]:
         try:
-            with db.transaction() as cur:
+            # One transaction, with the switch's row held, so approval turned off meanwhile
+            # either waits for this admission or is seen by it.
+            with capacity.doors("mcp"), db.transaction() as cur:
+                cur.execute("SELECT 1 FROM setting WHERE name = 'agent_approval' FOR SHARE")
                 approving = settings.switch(cur, "agent_approval")
                 if not approving and content is not None:
                     project_id, _, _ = _project(cur, project)
@@ -663,41 +672,35 @@ def build_server(**options: Any) -> Any:
                         why=why,
                     )
                     return _plain({"ok": True, **answer})
-        except MashuError as error:
-            return _failure(error)
-        if not approving:
-            return _failure(MashuError(_REVIEW_ONLY))
-        if request_id is None:
-            return _failure(MashuError("request_id is required while agent approval is on"))
-        if topic_trigger is not None and topic is None:
-            return _failure(MashuError("topic_trigger opens the topic named by topic; pass both"))
-        if topic_source is not None and topic is None:
-            return _failure(MashuError("topic_source belongs to the topic named by topic"))
-        if (nomination_id is None) == (content is None):
-            return _failure(
-                MashuError("pass exactly one of nomination_id (with nomination_version) or content")
-            )
-        if nomination_id is not None and nomination_version is None:
-            return _failure(MashuError("nomination_id needs the nomination_version you read"))
-        if content is not None and nomination_version is not None:
-            return _failure(
-                MashuError("nomination_version belongs with nomination_id, not with content")
-            )
-        if why is not None and content is None:
-            return _failure(
-                MashuError(
-                    "why belongs with content; a pending nomination already carries its "
-                    "evidence, so admit it by nomination_id without why"
+                if not approving:
+                    raise MashuError(_REVIEW_ONLY)
+                if request_id is None:
+                    raise MashuError("request_id is required while agent approval is on")
+                if topic_trigger is not None and topic is None:
+                    raise MashuError("topic_trigger opens the topic named by topic; pass both")
+                if topic_source is not None and topic is None:
+                    raise MashuError("topic_source belongs to the topic named by topic")
+                if (nomination_id is None) == (content is None):
+                    raise MashuError(
+                        "pass exactly one of nomination_id (with nomination_version) or content"
+                    )
+                if nomination_id is not None and nomination_version is None:
+                    raise MashuError("nomination_id needs the nomination_version you read")
+                if content is not None and nomination_version is not None:
+                    raise MashuError(
+                        "nomination_version belongs with nomination_id, not with content"
+                    )
+                if why is not None and content is None:
+                    raise MashuError(
+                        "why belongs with content; a pending nomination already carries its "
+                        "evidence, so admit it by nomination_id without why"
+                    )
+                approval = _instructed(
+                    instruction,
+                    conversation_ref,
+                    conflict_ids=conflict_ids or [],
+                    conflict_instruction=conflict_instruction,
                 )
-            )
-        approval = _instructed(
-            instruction,
-            conversation_ref,
-            conflict_ids=conflict_ids or [],
-            conflict_instruction=conflict_instruction,
-        )
-        try:
-            with capacity.doors("mcp"), db.transaction() as cur:
                 topic_id, new_topic = None, None
                 if topic:
                     listed = (
@@ -846,7 +849,14 @@ def build_server(**options: Any) -> Any:
     ) -> dict[str, Any]:
         try:
             with capacity.doors("mcp"), db.transaction() as cur:
-                change = memory_changes.get(cur, change_id)
+                # The same locks in the same order as memory_changes.apply, so the operation
+                # read here is the one applied: a refresh of the proposal waits for the row.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (str(request_id),))
+                cur.execute(
+                    "SELECT operation FROM memory_change WHERE change_id = %s FOR UPDATE",
+                    (change_id,),
+                )
+                change = cur.fetchone()
                 if (
                     change is not None
                     and change["operation"] == "replace"
@@ -986,7 +996,7 @@ def build_server(**options: Any) -> Any:
         try:
             with db.transaction() as cur:
                 row = memory_changes.decide(
-                    cur, change_id, status="withdrawn", actor=actor(), reason=reason
+                    cur, change_id, status="withdrawn", actor=actor(), reason=reason, by_agent=True
                 )
                 return _plain({"ok": True, "change": row})
         except MashuError as error:
@@ -1111,6 +1121,8 @@ def build_server(**options: Any) -> Any:
         containment, so query a short distinctive word.
         """
         try:
+            if not 1 <= limit <= TASK_SEARCH_LIMIT:
+                raise MashuError(f"limit is a whole number from 1 to {TASK_SEARCH_LIMIT}")
             with db.transaction() as cur:
                 found = tasks.task_search(
                     cur,
@@ -1159,8 +1171,8 @@ def build_server(**options: Any) -> Any:
             "all written with the state or not at all: `rulings` for what the user decided on "
             "this task and code or docs do not yet hold, each `ruling` in your words beside "
             "`user_instruction`, a short exact "
-            "quote of the user's own words (optional `supersedes` lists older ruling_ids this "
-            "updates); your own judgment is never a ruling and goes in `approach`. "
+            "quote of the user's own words (optional `supersedes` names the one older ruling_id "
+            "this updates); your own judgment is never a ruling and goes in `approach`. "
             "`settle_rulings` retires a ruling that is now codified in code, docs, a skill, or "
             "memory, or a finished one-off step, with `settled_in` naming where it lives (commit, "
             "file, doc, or memory id) and optional `note`; never settle a rejected option or "

@@ -160,7 +160,6 @@ function candidateDetail(row) {
 
   if (inbox.panel !== "edit") {
     const admit = button(t("candidate.admit"), () => togglePanel("admit"), { kind: "primary", title: t("candidate.admit_title") });
-    const gate = readGate(row.conflict_rows || [], row.blocking_conflict_ids, admit);
     nodes.push(
       h(
         "div",
@@ -178,7 +177,6 @@ function candidateDetail(row) {
         button(t("candidate.decline"), () => togglePanel("decline"), { kind: "danger quiet" })
       )
     );
-    if (gate) nodes.push(gate);
   }
 
   if (inbox.panel === "admit") nodes.push(admitPanel(row));
@@ -217,38 +215,40 @@ function admitPanel(row) {
       const isTopic = (values) => values.delivery === "topic";
       const isProject = (values) => values.delivery === "project";
       const initialProjects = row.project_name ? [row.project_name] : [];
-      panel.append(
-        form({
-          fields: [
-            { name: "content", label: t("memory.rule"), kind: "area", rows: 3, value: row.content, max: inbox.contentLimit, big: true },
-            { name: "why", label: t("memory.why"), kind: "area", rows: 2, max: 500, hint: t("memory.why_hint") },
-            { name: "delivery", label: t("delivery.title"), kind: "radio", options: deliveryOptions(), value: row.project_id ? "project" : "always" },
-            { name: "projects", label: t("delivery.areas"), kind: "checks", options: projectChecks(choices), value: initialProjects, show: isProject },
-            ...topicFields(choices, "", isTopic),
-          ],
-          submit: t("candidate.admit"),
-          onCancel: () => togglePanel("admit"),
-          onSubmit: (values) => {
-            if (!checkMemoryDelivery(values)) return;
-            act(async () => {
-              const result = await call("review.admit", {
-                nomination_id: row.nomination_id,
-                expected_version: row.version,
-                content: values.content,
-                why: values.why,
-                delivery: values.delivery,
-                ...(isProject(values) ? { projects: values.projects } : {}),
-                ...topicArgs(isTopic(values) ? values : {}),
-                conflict_ids: row.blocking_conflict_ids,
-              });
-              inbox.panel = null;
-              if (result.changed === "candidate") return t("candidate.changed");
-              if (result.changed === "conflicts") return t("candidate.conflicts_changed");
-              return "";
-            }, t("candidate.admitted"));
-          },
-        })
-      );
+      let save = null;
+      const node = form({
+        fields: [
+          { name: "content", label: t("memory.rule"), kind: "area", rows: 3, value: row.content, max: inbox.contentLimit, big: true },
+          { name: "why", label: t("memory.why"), kind: "area", rows: 2, max: 500, hint: t("memory.why_hint") },
+          { name: "delivery", label: t("delivery.title"), kind: "radio", options: deliveryOptions(), value: row.project_id ? "project" : "always" },
+          { name: "projects", label: t("delivery.areas"), kind: "checks", options: projectChecks(choices), value: initialProjects, show: isProject },
+          ...topicFields(choices, "", isTopic),
+        ],
+        submit: t("candidate.admit"),
+        onCancel: () => togglePanel("admit"),
+        onSubmit: (values) => {
+          // Cmd+Enter submits past a disabled button, so the conflict gate is checked here too.
+          if (save.disabled || !checkMemoryDelivery(values)) return;
+          act(async () => {
+            const result = await call("review.admit", {
+              nomination_id: row.nomination_id,
+              expected_version: row.version,
+              content: values.content,
+              why: values.why,
+              delivery: values.delivery,
+              ...(isProject(values) ? { projects: values.projects } : {}),
+              ...topicArgs(isTopic(values) ? values : {}),
+              conflict_ids: row.blocking_conflict_ids,
+            });
+            inbox.panel = null;
+            if (result.changed === "candidate") return t("candidate.changed");
+            if (result.changed === "conflicts") return t("candidate.conflicts_changed");
+            return "";
+          }, t("candidate.admitted"));
+        },
+      });
+      save = node.querySelector("button[type=submit]");
+      append(panel, [node, readGate(row.conflict_rows || [], row.blocking_conflict_ids, save)]);
     })
     .catch(fail);
   return panel;
@@ -341,21 +341,29 @@ function changeEditPanel(row) {
           }
         }
       }
+      // The values the form opened with; what still equals them is left out of the edit.
+      let shown = null;
       panel.append(
         form({
           fields,
+          onUpdate: (values) => {
+            if (!shown) shown = values;
+          },
           onCancel: () => togglePanel("change_edit"),
           onSubmit: (values) => {
-            if (editsDelivery && !checkMemoryDelivery(values, { allowMultiProject: false })) return;
+            const deliveryChanged =
+              editsDelivery &&
+              ["delivery", "project", "topic", "new_topic_name", "new_topic_trigger", "new_topic_project"].some((name) => values[name] !== shown[name]);
+            if (deliveryChanged && !checkMemoryDelivery(values, { allowMultiProject: false })) return;
             act(async () => {
               const args = {
                 change_id: row.change_id,
                 version: row.version,
                 target_revision_id: target.current_revision_id,
               };
-              if (op === "replace") args.successor_content = values.successor_content;
+              if (op === "replace" && values.successor_content !== shown.successor_content) args.successor_content = values.successor_content;
               if (op !== "redeliver") args.reason = values.reason;
-              if (editsDelivery) {
+              if (deliveryChanged) {
                 args.delivery = values.delivery;
                 if (isProject(values)) args.project = values.project;
                 Object.assign(args, topicArgs(isTopic(values) ? values : {}));
@@ -507,37 +515,45 @@ function changeDetail(row) {
 
 function closeEditPanel(row) {
   const { task, proposal } = row;
-  return h(
-    "div",
-    { class: "inline-panel" },
-    form({
-      fields: [
-        {
-          name: "outcome",
-          label: t("close.outcome"),
-          kind: "radio",
-          value: proposal.outcome,
-          options: ["completed", "abandoned", "superseded"].map((outcome) => [outcome, named("close.outcome", outcome)]),
-        },
-        {
-          name: "reason",
-          label: t("common.reason"),
-          kind: "area",
-          rows: 2,
-          value: proposal.reason || "",
-          hint: t("work.close_reason_hint"),
-        },
-      ],
-      submit: t("work.close"),
-      kind: "danger solid",
-      onCancel: () => togglePanel("edit_close"),
-      onSubmit: (values) =>
-        act(async () => {
-          await call("task.close", { task_id: task.task_id, outcome: values.outcome, reason: values.reason });
-          inbox.panel = null;
-        }, t("work.closed")),
-    })
-  );
+  const node = form({
+    fields: [
+      {
+        name: "outcome",
+        label: t("close.outcome"),
+        kind: "radio",
+        value: proposal.outcome,
+        options: ["completed", "abandoned", "superseded"].map((outcome) => [outcome, named("close.outcome", outcome)]),
+      },
+      {
+        name: "reason",
+        label: t("common.reason"),
+        kind: "area",
+        rows: 2,
+        value: proposal.reason || "",
+        hint: t("work.close_reason_hint"),
+      },
+    ],
+    submit: t("work.close"),
+    kind: "danger solid",
+    onCancel: () => togglePanel("edit_close"),
+    onSubmit: (values) =>
+      act(async () => {
+        await call("task.close", { task_id: task.task_id, outcome: values.outcome, reason: values.reason });
+        inbox.panel = null;
+      }, t("work.closed")),
+  });
+  // The proposal's reason argues for its own outcome, so it leaves the field while another
+  // outcome is chosen, unless it was edited, and comes back with the proposed outcome.
+  const reasonBox = node.querySelector("textarea");
+  const proposed = proposal.reason || "";
+  node.addEventListener("change", (event) => {
+    if (event.target.name !== "f-outcome") return;
+    const before = reasonBox.value;
+    if (event.target.value !== proposal.outcome && before === proposed) reasonBox.value = "";
+    else if (event.target.value === proposal.outcome && !before) reasonBox.value = proposed;
+    if (reasonBox.value !== before) reasonBox.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return h("div", { class: "inline-panel" }, node);
 }
 
 function closeDetail(row) {

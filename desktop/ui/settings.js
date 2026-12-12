@@ -24,6 +24,9 @@ const settings = {
   routeFilter: "all",
 };
 
+/** Counts section loads, so that only the latest one fills the pane. */
+let settingsLoads = 0;
+
 const settingsList = listPane();
 settingsList.pane.classList.add("narrow");
 const settingsDetail = detailPane();
@@ -618,8 +621,14 @@ page("settings", {
   async load() {
     settings.section = normalizeSection(settings.section);
     renderSections();
+    const load = ++settingsLoads;
     if (settings.editing) return renderEditing();
-    settingsDetail.mark(settings.section);
-    settingsDetail.inner.replaceChildren(...(await SECTION_VIEWS[settings.section]()).filter(Boolean));
+    const section = settings.section;
+    // A section can take seconds (update_check asks the remote for its tags), and by then
+    // another section or a form may have taken the pane.
+    const nodes = (await SECTION_VIEWS[section]()).filter(Boolean);
+    if (load !== settingsLoads || settings.editing) return;
+    settingsDetail.mark(section);
+    settingsDetail.inner.replaceChildren(...nodes);
   },
 });

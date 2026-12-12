@@ -157,12 +157,14 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # The app reports the release's version, which the updater compares with latest.json.
+      # The app reports the release's version, which the updater compares with latest.json. The
+      # updater reads latest.json from the repository this runs in, the one setup.rs clones, so a
+      # fork's app updates from the fork.
       - name: Version the app from the tag
         shell: bash
         run: |
           semver="${TAG#v}"
-          node -e 'const fs = require("fs"); const path = "desktop/src-tauri/tauri.conf.json"; const conf = JSON.parse(fs.readFileSync(path, "utf8")); conf.version = process.argv.at(-1); fs.writeFileSync(path, JSON.stringify(conf, null, 2) + "\n");' "$semver"
+          node -e 'const fs = require("fs"); const path = "desktop/src-tauri/tauri.conf.json"; const conf = JSON.parse(fs.readFileSync(path, "utf8")); const [version, repository] = process.argv.slice(-2); conf.version = version; conf.plugins.updater.endpoints = [`https://github.com/${repository}/releases/latest/download/latest.json`]; fs.writeFileSync(path, JSON.stringify(conf, null, 2) + "\n");' "$semver" "$GITHUB_REPOSITORY"
 
       # The updater checks each download against the public key in tauri.conf.json.
       - uses: tauri-apps/tauri-action@v0

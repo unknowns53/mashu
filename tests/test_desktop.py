@@ -811,7 +811,8 @@ def test_desktop_gui_ux_extensions(dsn):
     assert all(row["used"] is not None for row in limits)
 
 
-def test_the_agent_approval_switch_is_off_until_turned_on(dsn):
+def test_the_agent_approval_switch_is_off_until_turned_on(dsn, monkeypatch):
+    monkeypatch.setenv(desktop.APP_ENV_VAR, "1")
     assert ask(dsn, "approval.get")["result"] == {"agent_approval": False}
     assert ask(dsn, "approval.set", agent_approval=True)["result"] == {"agent_approval": True}
     assert ask(dsn, "approval.get")["result"] == {"agent_approval": True}

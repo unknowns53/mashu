@@ -135,6 +135,13 @@ fn built_checkout() -> Option<PathBuf> {
         .then(|| built.canonicalize().unwrap_or(built))
 }
 
+/// Whether this app was built on this machine rather than by the release workflow. Only that
+/// workflow writes the release's version into tauri.conf.json, so a local build reports the
+/// placeholder there, and the updater would replace it with the release's download.
+fn local_build() -> bool {
+    cfg!(debug_assertions) || built_checkout().is_some()
+}
+
 /// A debug build runs from the checkout it was built from, so a window built in a worktree
 /// talks to that worktree's backend. The Settings screen's checkout is shared with the
 /// installed app through the bundle identifier and usually names the main checkout, whose
@@ -285,7 +292,7 @@ fn backend_version(app: &AppHandle) -> Result<(String, Option<PathBuf>), String>
 }
 
 /// The checkout an update moves: the one the app knows, else the one the backend runs from.
-fn update_root(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn update_root(app: &AppHandle) -> Option<PathBuf> {
     checkout(app).or_else(|| backend_version(app).ok().and_then(|(_, root)| root))
 }
 
@@ -354,12 +361,20 @@ pub async fn update_check(app: AppHandle) -> Result<Value, String> {
         Ok((version, _)) => (Some(version), None),
         Err(error) => (None, Some(error)),
     };
-    let newer = |current: Option<&str>| match (&latest, current.and_then(version_key)) {
+    let newer = |current: &str| match (&latest, version_key(current)) {
         (Some(latest), Some(current)) => version_key(latest).is_some_and(|key| key > current),
         (Some(_), None) => true,
         _ => false,
     };
-    let available = newer(Some(&app_version)) || newer(mashu.as_deref());
+    // A backend from before 4.0.0 refuses the version op as unknown and is behind any release;
+    // a backend that could not answer at all is of no known version, which is no reason to update.
+    let mashu_behind = match (&mashu, &mashu_error) {
+        (Some(version), _) => newer(version.as_str()),
+        (None, Some(error)) => latest.is_some() && error.contains("unknown op"),
+        (None, None) => false,
+    };
+    let built_here = local_build();
+    let available = (!built_here && newer(app_version.as_str())) || mashu_behind;
     Ok(json!({
         "app": app_version,
         "mashu": mashu,
@@ -367,7 +382,7 @@ pub async fn update_check(app: AppHandle) -> Result<Value, String> {
         "checkout": root,
         "latest": latest,
         "available": available,
-        "dev_build": cfg!(debug_assertions),
+        "dev_build": built_here,
         "error": error,
     }))
 }
@@ -482,11 +497,11 @@ async fn install(app: &AppHandle, version: &str) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || update_checkout(&local, &root, &target))
         .await
         .map_err(|error| error.to_string())??;
-    if cfg!(debug_assertions) {
+    if local_build() {
         step(app, "done");
         log(
             app,
-            "a development build is not replaced; start it again with cargo run",
+            "an app built on this machine is not replaced; build and start it again",
         );
         return Ok(json!({"restart": false, "app": "dev_build"}));
     }

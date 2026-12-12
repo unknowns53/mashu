@@ -157,24 +157,37 @@ def _check_room(
     cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (capacity.LOCK_NAMESPACE, LOCK_TEMPORARY))
 
     always, by_project, _ = _standing(cur)
+
+    def seats(
+        always: list[dict[str, Any]], by_project: dict[Any, list[dict[str, Any]]]
+    ) -> list[list[dict[str, Any]]]:
+        if project_id is None:
+            heaviest = max(by_project.values(), key=_cost, default=[])
+            return [always + heaviest]
+        return [always + by_project.get(pid, []) for pid in (project_id, *also_project_ids)]
+
+    # A write that leaves a seat no heavier passes even over the ceiling (capacity._judge):
+    # a revision that shortens or only re-dates the condition is the way out of an overfull share.
+    was = [_cost(group) for group in seats(always, by_project)]
     if exclude_context_id is not None:
         always = [row for row in always if row["context_id"] != exclude_context_id]
         by_project = {
             key: [row for row in rows if row["context_id"] != exclude_context_id]
             for key, rows in by_project.items()
         }
-    if project_id is None:
-        heaviest = max(by_project.values(), key=_cost, default=[])
-        groups = [always + heaviest]
-    else:
-        groups = [always + by_project.get(pid, []) for pid in (project_id, *also_project_ids)]
+    groups = seats(always, by_project)
 
     cost = pushed_cost([content])
     ceiling = settings.limit(cur, "temporary_capacity")
-    worst = max(groups, key=_cost)
-    projected = _cost(worst) + cost
-    if projected <= ceiling:
+    heavier = [
+        group
+        for group, before in zip(groups, was, strict=True)
+        if _cost(group) + cost > ceiling and _cost(group) + cost > before
+    ]
+    if not heavier:
         return
+    worst = max(heavier, key=_cost)
+    projected = _cost(worst) + cost
 
     # A single oversized condition cannot become valid by waiting for expiry.
     waiting = ""

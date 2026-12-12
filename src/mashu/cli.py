@@ -191,6 +191,14 @@ def _width() -> int | None:
     return screen.terminal_width()
 
 
+def _require_terminal(action: str, elsewhere: str = "use the desktop app") -> None:
+    """Refuse a decision that is the user's own unless it is typed at a terminal."""
+    # An agent can run these commands too; a terminal is what its shell lacks, so the
+    # decision stays the user's own act.
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise MashuError(f"{action} needs a terminal: run it yourself, or {elsewhere}")
+
+
 def _bounded_int(minimum: int, maximum: int | None = None) -> Any:
     """An argparse type that refuses an integer outside its range before any command runs."""
 
@@ -383,6 +391,7 @@ def cmd_remember(args: argparse.Namespace) -> int:
                 "--force; omit those options when recording a temporary condition"
             )
         days = _parse_days(args.until)
+        _require_terminal("recording a temporary condition")
         with db.transaction(args.dsn) as cur:
             row = temporary.put_temporary(cur, content=args.body, actor=ACTOR, days=days)
         _gate_warnings(row)
@@ -403,6 +412,7 @@ def cmd_remember(args: argparse.Namespace) -> int:
     with db.transaction(args.dsn) as cur:
         limit = settings.limit(cur, "content_limit")
     memories.check_body(args.body, limit=limit, why=args.why, rest="--why")
+    _require_terminal("writing a Memory")
     acknowledged: list[UUID] | None = None
     while True:
         try:
@@ -489,6 +499,7 @@ def _print_retirement_warnings(rows: list[dict[str, Any]]) -> None:
 
 
 def cmd_retire(args: argparse.Namespace) -> int:
+    _require_terminal("retiring a Memory")
     with db.transaction(args.dsn) as cur:
         memory_id = _memory_ref(cur, args.memory_id)
         row = memory_actions.retire(cur, memory_id, reason=args.reason, actor=ACTOR)
@@ -498,6 +509,7 @@ def cmd_retire(args: argparse.Namespace) -> int:
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
+    _require_terminal("restoring a Memory")
     with db.transaction(args.dsn) as cur:
         memory_id = _memory_ref(cur, args.memory_id)
     acknowledged: list[UUID] | None = None
@@ -524,6 +536,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 
 def cmd_revise(args: argparse.Namespace) -> int:
+    _require_terminal("rewriting a Memory")
     content = args.content
     with db.transaction(args.dsn) as cur:
         memory_id = _memory_ref(cur, args.memory_id)
@@ -1029,6 +1042,8 @@ def cmd_review(args: argparse.Namespace) -> int:
             "--changes opens the Memory change queue by itself. Remove --changes to make an "
             "admission or change decision, or remove the decision option to review changes."
         )
+    if args.admit or args.decline or args.apply_change or args.decline_change:
+        _require_terminal("admitting, declining, or applying in review")
     with db.transaction(args.dsn) as cur:
         pending_schema = migration.pending(cur)
     if pending_schema:
@@ -1086,6 +1101,9 @@ def cmd_review(args: argparse.Namespace) -> int:
                 status=status,
                 actor=ACTOR,
                 reason=args.reason,
+                # Withdrawing stays open to agents, as memory_change_withdraw is, but without a
+                # terminal it cannot drop a replace the user instructed.
+                by_agent=not (sys.stdin.isatty() and sys.stdout.isatty()),
             )
         print(f"{status}  {change['change_id']}")
         return 0
@@ -1166,11 +1184,7 @@ def cmd_approval(args: argparse.Namespace) -> int:
     if args.state == "on":
         # An agent can run this command too; a terminal and a typed answer are what it lacks,
         # so turning approval over to agents stays the user's own act.
-        if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            raise MashuError(
-                "turning agent approval on needs a terminal: run it yourself, or use the "
-                "Settings screen"
-            )
+        _require_terminal("turning agent approval on", "use the Settings screen")
         answer = input("Let agents add and replace rules on their quote of you? Type 'on': ")
         if answer.strip() != "on":
             print("agent approval unchanged")
@@ -1189,6 +1203,7 @@ def cmd_approval(args: argparse.Namespace) -> int:
 
 
 def cmd_deliver(args: argparse.Namespace) -> int:
+    _require_terminal("changing where a Memory is delivered")
     if args.project and args.delivery == "always":
         raise MashuError(ALWAYS_TAKES_NO_PROJECT)
     if args.project and len(args.project) > 1 and args.delivery != "project":
@@ -1626,6 +1641,7 @@ def cmd_task_touch(args: argparse.Namespace) -> int:
 
 def cmd_task_close(args: argparse.Namespace) -> int:
     """End a task. Only a person reaches this, and only with an outcome (project-state 6)."""
+    _require_terminal("closing a task")
     if not args.ref:
         if args.outcome is not None or args.reason is not None:
             raise MashuError(
@@ -1658,6 +1674,7 @@ def cmd_task_close(args: argparse.Namespace) -> int:
 
 
 def cmd_task_reopen(args: argparse.Namespace) -> int:
+    _require_terminal("reopening a task")
     with db.transaction(args.dsn) as cur:
         task_id = _task_ref(cur, args.ref)
         row = tasks.reopen(cur, task_id, actor=ACTOR)
@@ -1778,7 +1795,8 @@ Environment:
 
 This is the human-facing CLI. Agents should normally use the Mashu MCP tools;
 project creation, direct remembering, review decisions, task closure, and task
-reopening remain User decisions even when the command is technically callable.
+reopening remain User decisions. The commands that make them refuse to run unless
+stdin and stdout are a terminal.
 """
 
 

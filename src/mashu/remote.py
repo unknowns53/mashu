@@ -8,8 +8,9 @@ two kinds of caller:
 - a client that sends a fixed bearer token in a request header (Claude Code's `.mcp.json`).
 
 Every OAuth artifact (client registration, pending sign-in, code, access and refresh token) is
-an HMAC-sealed record rather than a row, so the server keeps no state of its own and survives
-restarts and scale-to-zero. Changing MASHU_AUTH_SECRET signs every client out.
+an HMAC-sealed record rather than a row, so the server survives restarts and scale-to-zero.
+The one thing kept in the store is a hash of each code already exchanged, which makes a code
+usable once. Changing MASHU_AUTH_SECRET signs every client out.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
-from mashu import server
+from mashu import db, server
 
 PUBLIC_URL_ENV_VAR = "MASHU_PUBLIC_URL"
 SECRET_ENV_VAR = "MASHU_AUTH_SECRET"
@@ -81,7 +82,9 @@ class Sealer:
     def open(self, kind: str, sealed: str) -> dict[str, Any] | None:
         """The record, or None when it is forged, of another kind, or expired."""
         body, _, mac = sealed.partition(".")
-        if not body or not mac or not hmac.compare_digest(mac, self._mac(kind, body)):
+        # Bytes, because compare_digest refuses a str holding anything but ASCII.
+        expected = self._mac(kind, body).encode()
+        if not body or not mac or not hmac.compare_digest(mac.encode(), expected):
             return None
         try:
             record = json.loads(_unb64(body))
@@ -97,6 +100,18 @@ class Sealer:
     def derive(self, label: str, value: str) -> str:
         """A value only this server can compute from `value`, such as a client secret."""
         return self._mac(label, value)
+
+
+def _spend_code(code: str) -> bool:
+    """Record the code as exchanged; False when it already was (RFC 6749 4.1.2)."""
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    with db.transaction() as cur:
+        cur.execute(
+            "INSERT INTO oauth_code_used (code_hash) VALUES (%s) "
+            "ON CONFLICT DO NOTHING RETURNING code_hash",
+            (digest,),
+        )
+        return cur.fetchone() is not None
 
 
 def allowed_redirect(uri: str) -> bool:
@@ -216,6 +231,11 @@ class OwnerAuth:
         )
 
     async def exchange_authorization_code(self, client: Any, authorization_code: Any) -> Any:
+        import anyio
+        from mcp.server.auth.provider import TokenError
+
+        if not await anyio.to_thread.run_sync(_spend_code, authorization_code.code):
+            raise TokenError("invalid_grant", "authorization code was already used")
         return self._tokens(
             client.client_id, authorization_code.scopes, authorization_code.resource
         )
@@ -244,7 +264,7 @@ class OwnerAuth:
     async def load_access_token(self, token: str) -> Any:
         from mcp.server.auth.provider import AccessToken
 
-        if self.static_token and hmac.compare_digest(token, self.static_token):
+        if self.static_token and hmac.compare_digest(token.encode(), self.static_token.encode()):
             return AccessToken(token=token, client_id="static-token", scopes=[], subject="owner")
         record = self.sealer.open("access", token)
         if record is None:
@@ -319,6 +339,10 @@ def add_routes(mcp_server: Any, auth: OwnerAuth) -> None:
     from starlette.requests import Request
     from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
+    # A guesser who sends attempts in parallel would otherwise wait the delay once for all of
+    # them; holding the lock through the check and the delay takes them one at a time.
+    attempts = anyio.Lock()
+
     @mcp_server.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> Any:
         return JSONResponse({"ok": True})
@@ -344,8 +368,11 @@ def add_routes(mcp_server: Any, auth: OwnerAuth) -> None:
                 ),
                 status_code=302,
             )
-        if not auth.password_matches(str(form.get("password", ""))):
-            await anyio.sleep(FAILED_LOGIN_DELAY)
+        async with attempts:
+            matched = auth.password_matches(str(form.get("password", "")))
+            if not matched:
+                await anyio.sleep(FAILED_LOGIN_DELAY)
+        if not matched:
             return _page(auth, sealed, record, "パスワードが違います。")
         code = auth.issue_code(record)
         return RedirectResponse(
@@ -382,6 +409,7 @@ def build_app(auth: OwnerAuth) -> Any:
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 
     mcp_server = server.build_server(
+        http=True,
         auth_server_provider=auth,
         auth=AuthSettings(
             issuer_url=auth.public_url,

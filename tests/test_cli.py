@@ -41,8 +41,10 @@ TWIN_B = "abcd0002-0000-4000-8000-00000000000b"
 
 
 @pytest.fixture
-def run(committing_dsn, capsys):
+def run(committing_dsn, capsys, monkeypatch):
     """Call the CLI as a person would, and hand back its exit code and output."""
+    # A person types the user's decisions at a terminal, which pytest's captured streams are not.
+    monkeypatch.setattr(cli, "_require_terminal", lambda *args: None)
 
     def _run(*argv: str) -> tuple[int, str, str]:
         code = cli.main(["--dsn", committing_dsn, *argv])

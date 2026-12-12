@@ -57,6 +57,11 @@ def add_folder(
     if not str(path or "").strip():
         raise MashuError("a route needs the directory it maps")
     prefix = routing.normalise(path)
+    # remove_project takes the same lock, so a project cannot be removed between the check
+    # below and the route written to it.
+    capacity.lock(cur)
+    if project is not None:
+        project = require_project(cur, project["project_id"])
     project_id = project["project_id"] if project else None
     cur.execute(
         "SELECT s.name FROM route r LEFT JOIN project s ON s.project_id = r.project_id "
@@ -148,6 +153,19 @@ def require_project(
             f"and pass a project name or nothing as project ({listed})"
         )
     raise MashuError(f"no project named '{name}' ({listed})")
+
+
+def require_project_held(cur: psycopg.Cursor, name: UUID | str) -> dict[str, Any]:
+    """require_project, with the row share-locked until the transaction ends.
+
+    remove_project locks the row exclusively before it counts what holds the project, so a
+    write that files something under the project either commits before that count or finds the
+    project archived.
+    """
+    row = get_project(cur, name)
+    if row is not None:
+        cur.execute("SELECT 1 FROM project WHERE project_id = %s FOR SHARE", (row["project_id"],))
+    return require_project(cur, name)
 
 
 #: What keeps a project in use, with the words a refusal names it by.
