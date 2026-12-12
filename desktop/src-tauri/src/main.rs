@@ -27,9 +27,9 @@ mod update;
 /// stops its compute after 5 minutes without queries and counts its free hours only while it
 /// runs; a poll inside that window would keep it running for as long as the app is open.
 ///
-/// Polls fall on wall-clock slots counted from the Unix epoch (every :00 and :30), so machines
+/// Polls fall on wall-clock slots counted from the Unix epoch (the top of each hour), so machines
 /// that share one store wake it once per slot rather than once each.
-const POLL: Duration = Duration::from_secs(30 * 60);
+const POLL: Duration = Duration::from_secs(60 * 60);
 /// The longest one wait lasts before the clock is read again. A timed wait runs on a clock that
 /// stops while the machine sleeps, so a single wait across a sleep would overshoot its slot.
 const CLOCK_CHECK: Duration = Duration::from_secs(5 * 60);
