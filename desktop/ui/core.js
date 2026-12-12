@@ -87,17 +87,45 @@ function day(value) {
   return String(value || "").slice(0, 10);
 }
 
-/** Today, yesterday, n days ago, or the date when it is further back than a month. */
+/**
+ * Milliseconds for a timestamp the backend wrote with Python's str(), which puts a space before
+ * the time and six fractional digits: both are turned into the ISO form Date.parse is specified
+ * to read.
+ */
+function instant(value) {
+  return Date.parse(String(value || "").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1"));
+}
+
+function twoDigits(n) {
+  return String(n).padStart(2, "0");
+}
+
+function hourMinute(date) {
+  return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
+}
+
+/** A timestamp as the local date and minute; a value that holds only a date is shown as it is. */
+function stamp(value) {
+  const text = String(value || "");
+  if (text.length <= 10) return text;
+  const at = instant(text);
+  if (Number.isNaN(at)) return text.slice(0, 16).replace("T", " ");
+  const date = new Date(at);
+  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())} ${hourMinute(date)}`;
+}
+
+/** Today or yesterday with the time, n days ago, or the date and time further back than a month. */
 function when(value) {
-  const at = Date.parse(value);
-  if (Number.isNaN(at)) return day(value);
+  const at = instant(value);
+  if (Number.isNaN(at)) return stamp(value);
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const days = Math.ceil((start.getTime() - at) / 86400000);
-  if (days <= 0) return t("common.today");
-  if (days === 1) return t("common.yesterday");
+  const time = String(value).length > 10 ? ` ${hourMinute(new Date(at))}` : "";
+  if (days <= 0) return `${t("common.today")}${time}`;
+  if (days === 1) return `${t("common.yesterday")}${time}`;
   if (days <= 30) return t("common.days_ago", { n: days });
-  return day(value);
+  return stamp(value);
 }
 
 function clock(date = new Date()) {
@@ -604,7 +632,7 @@ function acknowledging(send, done) {
     confirmDialog({
       title: t("conflicts.prompt"),
       list: conflicts.map(
-        (row) => `${named("retire.kind", row.retirement_kind || "legacy")} · ${day(row.retired_at)} — ${row.retire_reason}`
+        (row) => `${named("retire.kind", row.retirement_kind || "legacy")} · ${stamp(row.retired_at)} — ${row.retire_reason}`
       ),
       confirm: t("conflicts.write_anyway"),
       danger: true,
@@ -994,12 +1022,12 @@ function evidenceEntries(rows) {
       if (fixed) {
         // Lines after the fixed account carry the user's words as the agent quoted them.
         const quoted = String(row.what).split("\n").slice(1).join("\n");
-        return [[id, day(row.created_at)].filter(Boolean).join(" · "), t(`evidence.text.${fixed}`), [null, quoted]];
+        return [[id, stamp(row.created_at)].filter(Boolean).join(" · "), t(`evidence.text.${fixed}`), [null, quoted]];
       }
-      return [[named("evidence.kind", row.kind), id, day(row.created_at)].filter(Boolean).join(" · "), row.what];
+      return [[named("evidence.kind", row.kind), id, stamp(row.created_at)].filter(Boolean).join(" · "), row.what];
     }
     return [
-      [named("evidence.kind", row.kind), id, day(row.created_at), row.created_by && who(row.created_by)].filter(Boolean).join(" · "),
+      [named("evidence.kind", row.kind), id, stamp(row.created_at), row.created_by && who(row.created_by)].filter(Boolean).join(" · "),
       row.what,
       [t("evidence.prevention"), row.prevention],
     ];
@@ -1008,7 +1036,7 @@ function evidenceEntries(rows) {
 
 function conflictEntries(rows) {
   return entries(rows, (row) => [
-    `${named("retire.kind", row.retirement_kind || "legacy")} · ${day(row.retired_at)}`,
+    `${named("retire.kind", row.retirement_kind || "legacy")} · ${stamp(row.retired_at)}`,
     row.content || "",
     [t("retire.reason"), row.retire_reason],
   ]);

@@ -409,7 +409,7 @@ function changeDetail(row) {
         "div",
         { class: "callout warn" },
         h("p", { text: t("change.target_retired") }),
-        h("p", { text: `${named("retire.kind", retirement.kind || "legacy")} · ${day(retirement.retired_at)} — ${retirement.reason || ""}` })
+        h("p", { text: `${named("retire.kind", retirement.kind || "legacy")} · ${stamp(retirement.retired_at)} — ${retirement.reason || ""}` })
       )
     );
   }
@@ -614,7 +614,7 @@ function closeDetail(row) {
       ? section(
           t("work.rulings"),
           row.rulings.length,
-          entries(row.rulings, (item) => [day(item.on), item.ruling, [t("work.user_said"), item.user_said]])
+          entries(row.rulings, (item) => [stamp(item.created_at || item.on), item.ruling, [t("work.user_said"), item.user_said]])
         )
       : null
   );

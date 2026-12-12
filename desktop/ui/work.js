@@ -409,7 +409,7 @@ function taskDetail(row) {
       ? section(
           t("work.checkpoints"),
           row.checkpoints.length,
-          entries(row.checkpoints, (item) => [`${day(item.created_at)} · ${who(item.created_by)}`, item.what_changed], { hit: entryHit })
+          entries(row.checkpoints, (item) => [`${stamp(item.created_at)} · ${who(item.created_by)}`, item.what_changed], { hit: entryHit })
         )
       : null
   );
@@ -587,7 +587,7 @@ function rulingsSection(row) {
       h(
         "div",
         { class: "entry-head" },
-        h("span", { class: "when meta" }, idTag(item.ruling_id), " ", day(item.on)),
+        h("span", { class: "when meta" }, idTag(item.ruling_id), " ", stamp(item.created_at || item.on)),
         open ? button(t("work.ruling_supersede"), () => workTogglePanel(supersedeKey(item.ruling_id)), { kind: "quiet small" }) : null,
         open ? button(t("work.ruling_settle"), () => workTogglePanel(settleKey(item.ruling_id)), { kind: "quiet small" }) : null,
         open ? button(t("work.ruling_withdraw"), () => workTogglePanel(withdrawKey(item.ruling_id)), { kind: "quiet small danger" }) : null
@@ -604,7 +604,7 @@ function rulingsSection(row) {
           entries(
             settled,
             (item) => [
-              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", day(item.created_at)),
+              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", stamp(item.created_at)),
               item.ruling,
               [t("work.user_said"), item.user_instruction],
               [t("work.settled_in"), item.settled_note ? `${item.settled_in} (${item.settled_note})` : item.settled_in],
@@ -621,7 +621,7 @@ function rulingsSection(row) {
           entries(
             superseded,
             (item) => [
-              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", day(item.created_at)),
+              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", stamp(item.created_at)),
               item.ruling,
               [t("work.user_said"), item.user_instruction],
               [t("work.superseded_by"), reference(item.superseded_by, rulingTextById.get(item.superseded_by) || "", 60)],
@@ -638,7 +638,7 @@ function rulingsSection(row) {
           entries(
             withdrawn,
             (item) => [
-              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", day(item.created_at)),
+              h("span", { class: "when meta" }, idTag(item.ruling_id), " ", stamp(item.created_at)),
               item.ruling,
               [t("work.user_said"), item.user_instruction],
               [t("work.withdrawn_because"), item.withdrawn_because],
@@ -663,7 +663,7 @@ function artifactsSection(row) {
       h(
         "div",
         { class: "entry-head" },
-        h("span", { class: "when", text: `${named("artifact.kind", item.kind) || item.kind || "other"} · ${day(item.created_at)}` }),
+        h("span", { class: "when", text: `${named("artifact.kind", item.kind) || item.kind || "other"} · ${stamp(item.created_at)}` }),
         button(
           t("work.artifact_copy"),
           () =>
@@ -686,7 +686,7 @@ function decisionsSection(decisions) {
   const old = decisions.filter((item) => replaced.has(item.decision_id));
   const words = new Map(decisions.map((item) => [item.decision_id, item.decision]));
   const render = (item) => [
-    h("span", { class: "when meta" }, idTag(item.decision_id), " ", `${day(item.created_at)} · ${who(item.created_by)}`),
+    h("span", { class: "when meta" }, idTag(item.decision_id), " ", `${stamp(item.created_at)} · ${who(item.created_by)}`),
     item.decision,
     [t("work.attempt_reason"), item.reason],
     [t("work.replaces"), (item.supersedes_ids || []).map((id) => reference(id, words.get(id))).join("\n")],
@@ -710,7 +710,7 @@ function decisionsSection(decisions) {
 
 function attemptsSection(attempts) {
   const render = (item) => [
-    h("span", { class: "when meta" }, idTag(item.attempt_id), " ", `${day(item.created_at)} · ${who(item.created_by)}`),
+    h("span", { class: "when meta" }, idTag(item.attempt_id), " ", `${stamp(item.created_at)} · ${who(item.created_by)}`),
     item.attempt,
     [t("work.attempt_result"), item.result],
     [t("work.attempt_reason"), item.reason],
@@ -935,7 +935,7 @@ function projectDetail(row) {
     }, t("project.removed"));
   };
   return [
-    meta(idTag(row.project_id), t("work.project_created", { when: day(row.created_at) }), archived ? t("common.archived") : null),
+    meta(idTag(row.project_id), t("work.project_created", { when: stamp(row.created_at) }), archived ? t("common.archived") : null),
     h("h1", { class: "title", text: row.name }),
     row.summary ? h("p", { class: "sub", text: row.summary }) : null,
     h("p", { class: "sub", text: [projectTasks(row), t("work.project_rules", { n: row.n_rules }), t("work.project_tokens", { n: row.push_tokens })].join("・") }),

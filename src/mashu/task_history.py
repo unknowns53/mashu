@@ -740,11 +740,12 @@ def ruling_list(cur: psycopg.Cursor, task_id: UUID) -> list[dict[str, Any]]:
     return _by_task(cur, _RULINGS, [task_id])[task_id]
 
 
-def _in_force(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _in_force(rows: list[dict[str, Any]], *, times: bool = False) -> list[dict[str, Any]]:
     return [
         {
             "ruling_id": row["ruling_id"],
             "on": row["created_at"].date(),
+            **({"created_at": row["created_at"]} if times else {}),
             "ruling": row["ruling"],
             "user_said": row["user_instruction"],
         }
@@ -837,11 +838,13 @@ def expanded_tasks(
     artifacts: bool = False,
     checkpoints: bool = False,
     withdrawn_rulings: bool = False,
+    ruling_times: bool = False,
 ) -> list[dict[str, Any]]:
     """`expanded_task` for each task row read by `tasks.task_get` or `tasks.task_list`.
 
     Each history kind is read once for all the tasks, so a long list over a distant store
-    costs a handful of round trips rather than several per task.
+    costs a handful of round trips rather than several per task. `ruling_times` adds the full
+    timestamp beside each ruling's date, for a person's screen: agents get only the date.
     """
     ids = [row["task"]["task_id"] for row in rows]
     limits = settings.limits(cur)
@@ -865,7 +868,7 @@ def expanded_tasks(
         expanded = {
             **row,
             **tasks.budget_report(row["task"]["name"], row["state"], limits),
-            "rulings": _in_force(rulings[task_id]),
+            "rulings": _in_force(rulings[task_id], times=ruling_times),
         }
         if any(record[task_id].values()):
             expanded["past_record"] = {

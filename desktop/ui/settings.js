@@ -193,7 +193,7 @@ async function missedSections() {
   const { pains } = await call("settings.missed");
   const list = (rows) =>
     entries(rows, (row) => [
-      [day(row.created_at), short(row.ledger_id), row.created_by && who(row.created_by)].filter(Boolean).join(" · "),
+      [stamp(row.created_at), short(row.ledger_id), row.created_by && who(row.created_by)].filter(Boolean).join(" · "),
       row.what,
       ...row.places.map(missedPlace),
       [t("evidence.prevention"), row.prevention],
