@@ -183,7 +183,8 @@ function friendlyError(text) {
   if (/a task needs a name/i.test(raw)) return t("error.task_name_required");
   if (/cannot be empty|is empty; a Memory body/i.test(raw)) return t("error.empty_required");
   if (/is not a git checkout/.test(raw)) return t("setup.not_checkout");
-  if (/has no .*mashu/.test(raw)) return t("setup.no_venv");
+  // checkout_set's refusal only: a capacity refusal also says "has no" and names a `mashu` command.
+  if (/has no .*; run uv sync/.test(raw)) return t("setup.no_venv");
   if ((m = raw.match(/topic '([^']+)' already exists/i))) return t("error.topic_exists", { name: m[1] });
   if ((m = raw.match(/project '([^']+)' already exists/i))) return t("error.project_exists", { name: m[1] });
   if (/already belongs to/i.test(raw)) return t("error.route_taken");
