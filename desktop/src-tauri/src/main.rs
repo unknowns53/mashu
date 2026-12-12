@@ -12,7 +12,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tauri::menu::{Menu, MenuItem};
@@ -26,7 +26,13 @@ mod update;
 /// How often the store is asked whether anything new is waiting. A hosted store such as Neon
 /// stops its compute after 5 minutes without queries and counts its free hours only while it
 /// runs; a poll inside that window would keep it running for as long as the app is open.
-const POLL: Duration = Duration::from_secs(30 * 60);
+///
+/// Polls fall on wall-clock slots counted from the Unix epoch (the top of each hour), so machines
+/// that share one store wake it once per slot rather than once each.
+const POLL: Duration = Duration::from_secs(60 * 60);
+/// The longest one wait lasts before the clock is read again. A timed wait runs on a clock that
+/// stops while the machine sleeps, so a single wait across a sleep would overshoot its slot.
+const CLOCK_CHECK: Duration = Duration::from_secs(5 * 60);
 const TRAY_ID: &str = "mashu";
 
 struct Process {
@@ -260,13 +266,28 @@ fn check(app: &AppHandle, seen: &mut Seen) {
     let _ = app.emit("status", status.clone());
 }
 
+/// The start of the first poll slot after `now`.
+fn next_slot(now: SystemTime) -> SystemTime {
+    let period = POLL.as_secs();
+    let since = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    UNIX_EPOCH + Duration::from_secs((since / period + 1) * period)
+}
+
 fn watch(app: AppHandle, wakeup: Receiver<()>) {
     let mut seen = Seen::default();
     loop {
         check(&app, &mut seen);
-        match wakeup.recv_timeout(POLL) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+        let slot = next_slot(SystemTime::now());
+        loop {
+            let left = slot.duration_since(SystemTime::now()).unwrap_or_default();
+            if left.is_zero() {
+                break;
+            }
+            match wakeup.recv_timeout(left.min(CLOCK_CHECK)) {
+                Ok(()) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     }
 }
