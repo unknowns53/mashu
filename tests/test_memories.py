@@ -460,7 +460,8 @@ def test_memory_list_reads_the_always_layer_by_either_name_and_lists_it_when_los
     assert "valid names: always, adapter" in mcp("memory_list", project="everywhere")["error"]
 
 
-def test_an_empty_body_is_refused_on_every_write_path(dsn, mcp, capsys):
+def test_an_empty_body_is_refused_on_every_write_path(dsn, mcp, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_require_terminal", lambda *args: None)
     with db.transaction(dsn) as cur:
         memory = remember(cur, RULE)
 

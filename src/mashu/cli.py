@@ -391,6 +391,7 @@ def cmd_remember(args: argparse.Namespace) -> int:
                 "--force; omit those options when recording a temporary condition"
             )
         days = _parse_days(args.until)
+        _require_terminal("recording a temporary condition")
         with db.transaction(args.dsn) as cur:
             row = temporary.put_temporary(cur, content=args.body, actor=ACTOR, days=days)
         _gate_warnings(row)
@@ -1100,6 +1101,9 @@ def cmd_review(args: argparse.Namespace) -> int:
                 status=status,
                 actor=ACTOR,
                 reason=args.reason,
+                # Withdrawing stays open to agents, as memory_change_withdraw is, but without a
+                # terminal it cannot drop a replace the user instructed.
+                by_agent=not (sys.stdin.isatty() and sys.stdout.isatty()),
             )
         print(f"{status}  {change['change_id']}")
         return 0
@@ -1199,6 +1203,7 @@ def cmd_approval(args: argparse.Namespace) -> int:
 
 
 def cmd_deliver(args: argparse.Namespace) -> int:
+    _require_terminal("changing where a Memory is delivered")
     if args.project and args.delivery == "always":
         raise MashuError(ALWAYS_TAKES_NO_PROJECT)
     if args.project and len(args.project) > 1 and args.delivery != "project":

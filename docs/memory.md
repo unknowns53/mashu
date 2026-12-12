@@ -295,7 +295,7 @@ Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 | `mashu project` / `mashu folder` | Project の一覧と cwd 対応表（User のみ作成）。`mashu project --remove <name>` は、active な記憶・route・open な Task・未完了の topic・有効な Temporary Context・pending の候補や提案が残る Project を、残っているものを示して拒否する。一度も使われていなければ削除し、過去の記録が参照していれば archive する。archive した Project は一覧から外れ、名前は再利用できない |
 | `mashu bootstrap` | push される内容と token を表示 |
 | `mashu admin migrate` | migration 実行 |
-User の決定にあたるコマンド（`remember`（`--until` を除く）、`retire`、`restore`、`revise`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
+User の決定にあたるコマンド（`remember`、`retire`、`restore`、`revise`、`deliver`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。`review --withdraw-change` は端末が無くても使えるが、そのときは User の指示で queue された replace を取り下げられない。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
 
 Review UI は nomination と Memory change proposal の一覧・個別画面を持つ。Memory change の詳細では対象本文、対象 revision、retire の種別、入力済み理由、evidence、conflict、後継または移動先を同時に読める。理由は編集して proposal version を更新できる。`y` で適用し、そのキー操作自体が直接承認になるため二度目の確認は挟まない。withdrawn / legacy の conflict を持つ項目は、最後のページまで表示するまで `y` を受け付けない。理由がどのページに載るかは本文の長さで変わるからである。対象 revision や conflict が表示後に変わっていれば適用を止め、先頭ページに戻して新しい情報を再読させる。容量の判定などで store が拒んだときは、決定にならず同じ proposal に留まり、拒否の文面がその場に出る。
 
