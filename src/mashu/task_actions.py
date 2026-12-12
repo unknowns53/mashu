@@ -91,6 +91,7 @@ def task_view(cur: psycopg.Cursor, activity: str) -> list[dict[str, Any]]:
         artifacts=True,
         checkpoints=True,
         withdrawn_rulings=True,
+        ruling_times=True,
     )
 
 

@@ -471,8 +471,8 @@ function deliveryShort(row) {
 /** The date the list is ordered by: the key's own date, or the update date inside a group. */
 function sortedDay(row) {
   const key = memSort.state.key;
-  if (mem.view === "retired") return day(memorySortValue(row, key === "retired" || key === "created" ? key : "updated"));
-  return day(memorySortValue(row, key === "created" ? "created" : "updated"));
+  if (mem.view === "retired") return stamp(memorySortValue(row, key === "retired" || key === "created" ? key : "updated"));
+  return stamp(memorySortValue(row, key === "created" ? "created" : "updated"));
 }
 
 function renderMemoryList() {
@@ -488,7 +488,7 @@ function renderMemoryList() {
             return {
               id: row.ledger_id,
               primary: ledgerText(row),
-              secondary: [named("evidence.kind", row.kind), row.project_name, day(row.created_at)],
+              secondary: [named("evidence.kind", row.kind), row.project_name, stamp(row.created_at)],
             };
           }
           if (mem.view === "temporary") {
@@ -518,7 +518,7 @@ function renderMemoryList() {
             return {
               id: row.memory_id,
               primary: row.content,
-              secondary: [named("retire.kind", row.retirement_kind || "legacy"), day(row.retired_at)],
+              secondary: [named("retire.kind", row.retirement_kind || "legacy"), stamp(row.retired_at)],
             };
           }
           return {
@@ -616,7 +616,7 @@ function retirementHistoryEntries(history) {
     const label = named("memory.history", item.event_type) || item.event_type;
     const body = d.reason || (d.retirement_kind ? named("retire.kind", d.retirement_kind) : label);
     return [
-      `${day(item.created_at)} · ${who(item.actor)} · ${label}`,
+      `${stamp(item.created_at)} · ${who(item.actor)} · ${label}`,
       body,
       [t("retire.kind"), d.retirement_kind ? named("retire.kind", d.retirement_kind) : null],
     ];
@@ -632,7 +632,7 @@ function memoryHistorySections(detail) {
           t("memory.revisions"),
           (detail.revisions || []).length,
           entries(detail.revisions, (item) => [
-            `${day(item.created_at)} · ${who(item.actor)}`,
+            `${stamp(item.created_at)} · ${who(item.actor)}`,
             item.content,
             [null, item.note && item.note !== "recorded by the user's own hand" ? item.note : null],
           ])
@@ -649,7 +649,7 @@ function memoryHistorySections(detail) {
 
 function memoryDetail(detail) {
   const retired = detail.status === "retired";
-  const nodes = [meta(idTag(detail.memory_id), deliveryText(detail), t("memory.created", { when: day(detail.created_at), who: who(detail.created_by) }))];
+  const nodes = [meta(idTag(detail.memory_id), deliveryText(detail), t("memory.created", { when: stamp(detail.created_at), who: who(detail.created_by) }))];
   if (mem.panel === "edit" && !retired) {
     const history = memoryHistorySections(detail);
     nodes.push(
@@ -689,7 +689,7 @@ function memoryDetail(detail) {
         "div",
         { class: "callout" },
         fieldList([
-          [t("retire.when"), day(detail.retired_at)],
+          [t("retire.when"), stamp(detail.retired_at)],
           [t("retire.kind"), named("retire.kind", detail.retirement_kind || "legacy")],
           [t("retire.reason"), detail.retire_reason],
           [t("retire.successor_label"), successorCell],
@@ -1158,7 +1158,7 @@ function ledgerDetail(row) {
   // Lines after a fixed account carry the user's words as an agent quoted them.
   const quoted = fixed ? String(row.what).split("\n").slice(1).join("\n") : "";
   return [
-    meta(idTag(row.ledger_id), named("evidence.kind", row.kind), row.project_name, t("memory.created", { when: day(row.created_at), who: who(row.created_by) })),
+    meta(idTag(row.ledger_id), named("evidence.kind", row.kind), row.project_name, t("memory.created", { when: stamp(row.created_at), who: who(row.created_by) })),
     h("p", { class: "rule-text", text: ledgerText(row) }),
     fieldList([
       [t("evidence.quoted"), quoted],
