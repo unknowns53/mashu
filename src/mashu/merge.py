@@ -22,13 +22,19 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-#: Kept from the target: tuning and schema bookkeeping are per store, not records.
-SKIPPED_TABLES = frozenset({"setting", "schema_migration"})
+#: Kept from the target: tuning, schema bookkeeping, and used sign-in codes belong to one
+#: store, and are not records to carry over.
+SKIPPED_TABLES = frozenset({"setting", "schema_migration", "oauth_code_used"})
 #: Matched by name rather than copied when the target already has the name.
 NAMED_TABLES = {"project": "project_id", "topic": "topic_id"}
 #: Columns that point to a project or a topic without a foreign key saying so.
 PROJECT_COLUMNS = frozenset({"project_id", "successor_project_id"})
 TOPIC_COLUMNS = frozenset({"topic_id", "successor_topic_id"})
+#: Topic columns whose row takes that topic's project, in the column named beside them.
+TOPIC_HOMES = {
+    ("memory", "topic_id"): "project_id",
+    ("memory_change", "successor_topic_id"): "successor_project_id",
+}
 #: uuid[] columns whose elements a trigger requires to exist in another table.
 ARRAY_REFERENCES = {("memory", "evidence"): "ledger", ("nomination", "evidence"): "ledger"}
 #: An event's id is a per-store sequence, so the same event is recognized by these instead.
@@ -164,6 +170,10 @@ def plan(source_dsn: str, target_dsn: str) -> Plan:
                         )
                         names.append(row["name"])
 
+        # A matched topic may be listed in another project in the target than in the source.
+        tcur.execute("SELECT topic_id, project_id FROM topic")
+        topic_projects = {row["topic_id"]: row["project_id"] for row in tcur.fetchall()}
+
         def mapped(table: str, row: dict[str, Any]) -> dict[str, Any]:
             out = dict(row)
             for column, value in row.items():
@@ -173,6 +183,9 @@ def plan(source_dsn: str, target_dsn: str) -> Plan:
                     out[column] = remap["project"].get(value, value)
                 elif column in TOPIC_COLUMNS and table != "topic":
                     out[column] = remap["topic"].get(value, value)
+            for (owner, column), home in TOPIC_HOMES.items():
+                if owner == table and row.get(column) in remap["topic"]:
+                    out[home] = topic_projects[remap["topic"][row[column]]]
             for column in identity.get(table, ()):
                 out.pop(column, None)
             return out

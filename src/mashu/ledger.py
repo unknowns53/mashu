@@ -255,14 +255,14 @@ def report_pain(
     # A candidate already waiting for this rule is not a second candidate.
     waiting = match.similar_pending_nominations(cur, prevention, limit=1)
     if waiting and waiting[0]["score"] >= threshold:
+        # The candidate keeps its own body, so its conflicts are matched from that body.
+        own = nominations.current_conflict_ids(cur, waiting[0]["content"])
         existing = nominations.add_evidence(
-            cur, waiting[0]["nomination_id"], ledger_id, actor=actor, conflicts=conflict_ids
+            cur, waiting[0]["nomination_id"], ledger_id, actor=actor, conflicts=own
         )
         if existing is not None:
             existing = (
-                nominations.refresh_conflicts(
-                    cur, existing["nomination_id"], conflict_ids, actor=actor
-                )
+                nominations.refresh_conflicts(cur, existing["nomination_id"], own, actor=actor)
                 or existing
             )
             result["nomination"] = existing

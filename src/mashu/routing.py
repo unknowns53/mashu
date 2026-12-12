@@ -9,15 +9,26 @@ from uuid import UUID
 
 import psycopg
 
-from mashu import events, migrate
+from mashu import capacity, events, migrate
 from mashu.errors import MashuError
 
 
 def normalise(path: str) -> str:
-    """One spelling per directory, so two routes cannot both look like the match."""
+    """One spelling per directory, so two routes cannot both look like the match.
+
+    A relative path is read against the working directory of the process, since a stored
+    prefix that is not absolute never matches a session's absolute cwd.
+    """
     expanded = os.path.expanduser(str(path).strip())
+    if not expanded:
+        raise MashuError("a route needs the directory it maps")
     if os.name == "nt":
-        return pathlib.PureWindowsPath(expanded).as_posix().rstrip("/").lower() or "/"
+        windows = pathlib.PureWindowsPath(expanded)
+        if not windows.drive and not windows.root:
+            windows = pathlib.PureWindowsPath(os.path.abspath(expanded))
+        return windows.as_posix().rstrip("/").lower() or "/"
+    if not expanded.startswith("/"):
+        expanded = os.path.abspath(expanded)
     return str(pathlib.PurePosixPath(expanded)).rstrip("/") or "/"
 
 
@@ -28,6 +39,8 @@ def add_route(
     if not str(path_prefix).strip():
         raise MashuError("a route needs the directory it maps")
     prefix = normalise(path_prefix)
+    # The lock add_folder holds from its ownership check, so the check and this upsert are one step.
+    capacity.lock(cur)
     cur.execute(
         """
         INSERT INTO route (path_prefix, project_id, created_by)
@@ -67,7 +80,10 @@ def update_route(
     actor: str,
 ) -> dict[str, Any]:
     """Edit a selected route atomically, preserving its identity."""
+    if not str(path_prefix).strip():
+        raise MashuError("a route needs the directory it maps")
     prefix = normalise(path_prefix)
+    capacity.lock(cur)
     cur.execute("SELECT * FROM route WHERE route_id = %s FOR UPDATE", (route_id,))
     current = cur.fetchone()
     if current is None:

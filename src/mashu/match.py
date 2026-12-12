@@ -15,11 +15,16 @@ def _floor() -> float:
     return min(config.SHOW_THRESHOLD, config.match_threshold())
 
 
+# A row a retired Memory cites carries that Memory's body as its prevention, so it is left out
+# for the same reason the tombstones below leave out content.
 _LEDGER = """
 SELECT l.*, similarity(l.prevention, %(text)s) AS score
 FROM ledger l
 WHERE similarity(l.prevention, %(text)s) >= %(floor)s
   AND (%(exclude)s::uuid IS NULL OR l.ledger_id <> %(exclude)s::uuid)
+  AND NOT EXISTS (
+      SELECT 1 FROM memory m WHERE m.status = 'retired' AND l.ledger_id = ANY(m.evidence)
+  )
 ORDER BY score DESC, l.created_at DESC
 LIMIT %(limit)s
 """
@@ -37,10 +42,16 @@ ORDER BY score DESC, m.retired_at DESC
 LIMIT %(limit)s
 """
 
+# The condition of nominations.QUEUED, which this module cannot import: a replace proposal's
+# successor is decided with its proposal, so nothing joins it.
 _PENDING = """
 SELECT n.*, similarity(n.content, %(text)s) AS score
 FROM nomination n
 WHERE n.status = 'pending'
+  AND NOT EXISTS (
+      SELECT 1 FROM memory_change c
+      WHERE c.successor_nomination_id = n.nomination_id AND c.status = 'pending'
+  )
   AND similarity(n.content, %(text)s) >= %(floor)s
 ORDER BY score DESC, n.created_at
 LIMIT %(limit)s

@@ -427,14 +427,15 @@ def test_an_append_adds_one_new_action_and_meets_what_a_replacement_would(cur, t
         tasks.append_next_action(cur, task_id, "one too many", actor="agent")
 
 
-def test_the_append_gates_the_whole_state_not_only_the_new_item(cur, task_id):
+def test_the_append_gates_only_the_new_item_not_the_fields_it_leaves(cur, task_id):
     cur.execute(
         "UPDATE task_state SET status_text = %s WHERE task_id = %s",
         ("SECRETMARKER42 slipped in under an older rule", task_id),
     )
 
+    tasks.append_next_action(cur, task_id, "a perfectly clean action", actor="agent")
     with pytest.raises(RefusedError):
-        tasks.append_next_action(cur, task_id, "a perfectly clean action", actor="agent")
+        tasks.append_next_action(cur, task_id, "SECRETMARKER42 again", actor="agent")
 
 
 # the MCP boundary (5.3)

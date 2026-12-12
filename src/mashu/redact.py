@@ -103,8 +103,19 @@ def load() -> tuple[list[re.Pattern[str]], int] | None:
     return out, malformed
 
 
+#: Anyone's home directory written as a path: /Users/<name>, /home/<name>, C:\Users\<name>.
+#: A server that runs elsewhere, such as in a container, has a home of its own that the paths
+#: its clients send never contain. The lookbehind keeps a URL path such as host/home/page out.
+_ANY_HOME = re.compile(
+    r"(?<![\w.~-])(?:[a-z]:)?[\\/](?:users|home)[\\/][\w-]+(?:\.[\w-]+)*", re.IGNORECASE
+)
+
+
 def home_spans(text: str) -> list[tuple[int, int]]:
-    """Where the home directory appears, as a path or as a path flattened with dashes."""
+    """Where a home directory appears, as a path or as a path flattened with dashes.
+
+    The spans do not overlap, so a caller can replace each one in turn.
+    """
     home = pathlib.Path.home()
     native, posix = str(home).lower(), home.as_posix().lower()
     # Claude Code names its project and scratch directories by turning each separator, and on
@@ -118,7 +129,14 @@ def home_spans(text: str) -> list[tuple[int, int]]:
         while start != -1:
             out.append((start, start + len(form)))
             start = lowered.find(form, start + 1)
-    return out
+    out.extend(found.span() for found in _ANY_HOME.finditer(text))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(out):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def items(name: str, texts: Iterable[str | None] | None) -> dict[str, str | None]:
@@ -137,6 +155,9 @@ def check(fields: Mapping[str, str | None]) -> Verdict:
     if loaded is None:
         return Verdict(allowed=True, unchecked=True)
     compiled, malformed = loaded
+    if not compiled:
+        # A list with no pattern in it guards nothing, which is not the same as a clean check.
+        return Verdict(allowed=True, unchecked=True, malformed=malformed)
     for label, text in present:
         for index, pattern in enumerate(compiled):
             hit = pattern.search(text)

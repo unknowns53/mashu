@@ -489,21 +489,25 @@ def _revise(dsn: str | None, row: dict[str, Any]) -> str:
 
 def _revise_temporary(dsn: str | None, row: dict[str, Any]) -> str:
     content = screen.edit_long_text("Edit temporary context", row["content"])
-    current_project = row.get("project_name")
+    current_projects = ", ".join(row.get("project_names") or [])
     project_prompt = (
-        f"  project name [enter={current_project}; '-' means every project]: "
-        if current_project
-        else "  project name [empty means every project]: "
+        f"  project names, comma-separated [enter={current_projects}; '-' means every project]: "
+        if current_projects
+        else "  project names, comma-separated [empty means every project]: "
     )
-    entered_project = screen.editline(project_prompt, current_project or "")
+    entered_project = screen.editline(project_prompt, current_projects)
     if isinstance(entered_project, screen.Cancelled):
         return screen.warning("  ! temporary context unchanged")
-    project_name = current_project if not entered_project.text else entered_project.text
-    if project_name == "-":
-        project_name = None
+    entered = entered_project.text or current_projects
+    project_names = [] if entered == "-" else _names(entered)
     with db.transaction(dsn) as cur:
         memory_actions.revise_temporary(
-            cur, row["context_id"], content=content, project_name=project_name, actor=ACTOR
+            cur,
+            row["context_id"],
+            content=content,
+            project_name=None,
+            project_names=project_names,
+            actor=ACTOR,
         )
     return screen.success(f"  ✓ revised temporary {_short(row['context_id'])}")
 

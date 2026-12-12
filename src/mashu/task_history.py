@@ -4,6 +4,8 @@ at close, and the attempts and decisions kept as a read-only record."""
 from __future__ import annotations
 
 import datetime as dt
+import re
+import unicodedata
 from typing import Any, Literal, get_args
 from uuid import UUID, uuid4
 
@@ -72,7 +74,7 @@ def _freeze_current(
     problems = _what_changed_problems(what_changed)
     if problems:
         raise MalformedRequestError(problems)
-    tasks._gate({"what_changed": what_changed, **tasks._texts(state)})
+    tasks._gate({"what_changed": what_changed})
     cur.execute(
         """
         INSERT INTO task_checkpoint (
@@ -162,6 +164,10 @@ def _item(name: str, where: str, item: Any) -> tuple[dict[str, Any], list[str | 
                         parsed.append(target if isinstance(target, UUID) else UUID(str(target)))
                     except ValueError:
                         problems.append(f"{label}[{idx}] must be a UUID")
+                if len(parsed) > 1:
+                    problems.append(
+                        f"{label} may name at most one ruling: a new ruling replaces one old ruling"
+                    )
                 row[key] = parsed
         elif not isinstance(value, str):
             problems.append(f"{label} must be text")
@@ -231,6 +237,16 @@ def _gate_item(where: str, row: dict[str, Any]) -> redact.Verdict:
     )
 
 
+#: Sentence-ending marks that do not change which words were quoted (after NFKC folding).
+_ENDING_MARKS = ".,;:!?、。，．"
+
+
+def _words_key(words: str) -> str:
+    """The user's words with spacing, width, and closing punctuation folded away, for comparing."""
+    folded = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", words)).strip()
+    return folded.rstrip(_ENDING_MARKS + " ")
+
+
 def _check_ruling_endings(
     cur: psycopg.Cursor,
     task_id: UUID,
@@ -245,7 +261,7 @@ def _check_ruling_endings(
     an unrelated ruling with words the user said about something else. The store cannot tell
     what the user meant, so it refuses the one reuse it can see.
     """
-    added_words = {row["user_instruction"] for row in rulings}
+    added_words = {_words_key(row["user_instruction"]) for row in rulings}
     seen: dict[UUID, str] = {}
 
     def verify(ident: UUID, verb: str) -> None:
@@ -282,7 +298,7 @@ def _check_ruling_endings(
     for row in withdrawals:
         ident = row["ruling_id"]
         verify(ident, "withdraw")
-        if row["user_instruction"] in added_words:
+        if _words_key(row["user_instruction"]) in added_words:
             raise RefusedError(
                 f"the withdrawal of ruling {ident} quotes the same words as a ruling added in "
                 "this write. Withdraw a ruling only with what the user said about that ruling"

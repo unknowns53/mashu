@@ -526,7 +526,8 @@ def test_a_revision_into_a_withdrawn_rule_is_written_only_once_its_reason_is_rea
     assert cur.fetchone()["detail"]["overrides"] == [str(withdrawn["memory_id"])]
 
 
-def test_the_cli_rewrites_over_a_withdrawn_rule_only_with_force(dsn, capsys):
+def test_the_cli_rewrites_over_a_withdrawn_rule_only_with_force(dsn, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_require_terminal", lambda *args: None)
     with db.transaction(dsn) as cur:
         withdrawn = remember(cur, RULE)
         retire(cur, withdrawn, WITHDRAWN)

@@ -287,13 +287,14 @@ def _nominate(
 
     waiting = match.similar_pending_nominations(cur, content, limit=1) if join_pending else []
     if waiting and waiting[0]["score"] >= threshold:
+        # The candidate keeps its own body, so its conflicts are matched from that body.
+        own = current_conflict_ids(cur, waiting[0]["content"])
         existing = add_evidence(
-            cur, waiting[0]["nomination_id"], ledger_id, actor=actor, conflicts=conflicts
+            cur, waiting[0]["nomination_id"], ledger_id, actor=actor, conflicts=own
         )
         if existing is not None:
             existing = (
-                refresh_conflicts(cur, existing["nomination_id"], conflicts, actor=actor)
-                or existing
+                refresh_conflicts(cur, existing["nomination_id"], own, actor=actor) or existing
             )
             result["nomination"] = existing
             result["nomination_existing"] = True
@@ -514,6 +515,18 @@ def admit(
         return replay["admit_result"]
 
     nomination = _require_pending(cur, nomination_id)
+    # memory_changes.apply admits the successor of the proposal it applies while that proposal
+    # is still pending, and names the proposal's target as exclude_memory_id.
+    cur.execute(
+        "SELECT target_memory_id FROM memory_change "
+        "WHERE successor_nomination_id = %s AND status = 'pending'",
+        (nomination_id,),
+    )
+    if any(row["target_memory_id"] != exclude_memory_id for row in cur.fetchall()):
+        raise MashuError(
+            "this nomination is the successor of a pending replace proposal and is decided with "
+            "it; apply, decline, or withdraw that proposal instead"
+        )
     if nomination["version"] != expected_version:
         raise MashuError(
             "nomination version changed; read the current candidate before admitting it"
@@ -691,7 +704,8 @@ def remember_explicit(
     """Nominate an instruction the agent carries and admit it at once when nothing needs reading.
 
     A stop keeps the ledger row and nomination, as memory_nominate would, so the agent can
-    continue with an admission by id. Any other refusal propagates and writes nothing.
+    continue with an admission by id; a resend of its request_id answers with the same stop.
+    Any other refusal propagates and writes nothing.
     `new_topic` (name, trigger, project_id) is opened only on the way to admitting, so a stop
     or a refusal leaves no empty topic behind.
     """
@@ -727,15 +741,49 @@ def remember_explicit(
             gate["malformed"] = verdict.malformed
         return _remembered(memory, replay, replay["evidence"][0], gate)
 
+    # A stop admits nothing, so its request_id is kept on the event it leaves instead.
+    request = approvals.json_value(
+        {
+            "content": content,
+            "project_id": project_id,
+            "delivery": delivery,
+            "topic_id": topic_id,
+            "new_topic": new_topic,
+            "why": why,
+            "approval": approval,
+        }
+    )
+    cur.execute(
+        "SELECT detail FROM event_log WHERE event_type = %s AND detail->>'request_id' = %s",
+        (_STOPPED_EVENT, str(request_id)),
+    )
+    stopped = cur.fetchone()
+    if stopped is not None:
+        if stopped["detail"]["request"] != request:
+            raise MashuError("request_id was already used for a different Memory admission")
+        return stopped["detail"]["response"]
+
     nominated = nominate_user_explicit(
         cur, content=content, actor=actor, project_id=project_id, why=why
     )
     nomination = nominated["nomination"]
     if nominated["nomination_existing"]:
-        return {"admitted": False, "stopped": _STOP_EXISTING, **nominated}
+        return _stop(
+            cur,
+            {"admitted": False, "stopped": _STOP_EXISTING, **nominated},
+            request_id=request_id,
+            request=request,
+            actor=actor,
+        )
     blocking = blocking_conflicts(conflict_rows(cur, nomination["conflicts"]))
     if not approvals.acknowledges_conflicts(approval, blocking):
-        return {"admitted": False, "stopped": _STOP_CONFLICT, **nominated}
+        return _stop(
+            cur,
+            {"admitted": False, "stopped": _STOP_CONFLICT, **nominated},
+            request_id=request_id,
+            request=request,
+            actor=actor,
+        )
 
     if new_topic is not None:
         settings["topic_id"] = topics.open_instructed(
@@ -746,6 +794,32 @@ def remember_explicit(
     )
     gate = {key: nominated[key] for key in ("unchecked", "malformed") if key in nominated}
     return _remembered(memory, nomination, nominated["ledger_id"], gate)
+
+
+_STOPPED_EVENT = "remember_stopped"
+
+
+def _stop(
+    cur: psycopg.Cursor,
+    answer: dict[str, Any],
+    *,
+    request_id: UUID,
+    request: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    events.record(
+        cur,
+        _STOPPED_EVENT,
+        actor,
+        ledger_id=answer["ledger_id"],
+        nomination_id=answer["nomination"]["nomination_id"],
+        detail={
+            "request_id": str(request_id),
+            "request": request,
+            "response": approvals.json_value(answer),
+        },
+    )
+    return answer
 
 
 def _remembered(

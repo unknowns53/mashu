@@ -60,6 +60,9 @@ fn spawn(app: &AppHandle) -> Result<Process, String> {
     let mut command = update::mashu_command(&program);
     command
         .arg("desktop-backend")
+        // desktop.APP_ENV_VAR: the backend lets agent approval be turned on only when the app
+        // started it, so an agent driving `mashu desktop-backend` itself cannot.
+        .env("MASHU_DESKTOP_APP", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());

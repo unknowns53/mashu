@@ -98,14 +98,20 @@ def test_closing_on_the_proposed_outcome_keeps_the_grounds_that_were_written(cur
 
 
 @pytest.mark.parametrize(
-    ("outcome", "reason"),
-    [("completed", None), ("completed", "my own words"), ("abandoned", None)],
+    ("outcome", "reason", "recorded"),
+    [
+        ("completed", None, MERGED),
+        ("completed", "my own words", "my own words"),
+        ("abandoned", None, None),
+    ],
 )
-def test_an_explicit_close_records_only_the_reason_typed_at_it(cur, task_id, outcome, reason):
+def test_a_close_takes_the_proposals_reason_only_on_the_same_outcome(
+    cur, task_id, outcome, reason, recorded
+):
     proposed(cur, task_id)
     row = tasks.close(cur, task_id, outcome=outcome, actor="user", reason=reason)
     assert row["task"]["outcome"] == outcome
-    assert row["task"]["close_reason"] == reason
+    assert row["task"]["close_reason"] == recorded
 
 
 def test_closing_answers_the_proposal_for_good(cur, task_id):

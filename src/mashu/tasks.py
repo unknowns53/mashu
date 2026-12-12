@@ -520,7 +520,7 @@ def task_create(
     force: bool = False,
 ) -> dict[str, Any]:
     """Open a task, unless one that reads like it is already open here."""
-    home = projects.require_project(cur, project)
+    home = projects.require_project_held(cur, project)
     name = (name or "").strip()
     if not name:
         raise MashuError("a task needs a name: it is what the duplicate match reads")
@@ -823,6 +823,25 @@ def _renew(cur: psycopg.Cursor, task_id: UUID) -> None:
     )
 
 
+def _changed_texts(
+    state: dict[str, Any],
+    previous: dict[str, Any],
+    *,
+    name: str | None = None,
+    previous_name: str | None = None,
+) -> dict[str, str | None]:
+    """The texts of `state` that differ from `previous`, labelled for the entrance check.
+
+    A text carried forward was checked when it was written, so a write that does not change it
+    is not refused over it.
+    """
+    before = _texts(previous)
+    changed = {label: text for label, text in _texts(state).items() if before.get(label) != text}
+    if name is not None and name != previous_name:
+        changed["name"] = name
+    return changed
+
+
 def task_update(
     cur: psycopg.Cursor,
     task_id: UUID,
@@ -860,7 +879,7 @@ def task_update(
     new_name = task["name"] if name is None else name.strip()
     if not new_name:
         raise MashuError("a task needs a name: it is what the duplicate match reads")
-    home = projects.require_project(cur, task["project_id"] if project is None else project)
+    home = projects.require_project_held(cur, task["project_id"] if project is None else project)
     state = replaced_state(
         current["state"],
         goal=goal,
@@ -878,7 +897,9 @@ def task_update(
         previous_name=task["name"],
         previous_state=current["state"],
     )
-    verdict = _gate({"name": new_name, **_texts(state)})
+    verdict = _gate(
+        _changed_texts(state, current["state"], name=new_name, previous_name=task["name"])
+    )
 
     if current["state"]["updated_at"] != expect_updated_at:
         raise StaleStateError(
@@ -974,7 +995,7 @@ def append_next_action(
         previous_name=task["name"],
         previous_state=current["state"],
     )
-    verdict = _gate(_texts(state))
+    verdict = _gate(_changed_texts(state, current["state"]))
 
     cur.execute(
         "UPDATE task_state SET next_actions = %s, updated_at = clock_timestamp(), "
@@ -1104,6 +1125,9 @@ def close(
         (task_id,),
     )
     proposal = cur.fetchone()
+    if reason is None and proposal is not None and proposal["outcome"] == outcome:
+        # Agreeing with the proposal takes its reason; another outcome disagrees with it.
+        reason = proposal["reason"]
     verdict = _gate({"reason": reason})
     from mashu import task_history
 
@@ -1131,6 +1155,8 @@ def close(
             "name": task["name"],
             "outcome": outcome,
             "proposed": proposal["outcome"] if proposal else None,
+            # close_reason is cleared on reopen, so the whole reason stays here.
+            "reason": reason,
         },
     )
     return {**task_get(cur, task_id), **_gate_report(verdict)}
@@ -1145,7 +1171,7 @@ def reopen(cur: psycopg.Cursor, task_id: UUID, *, actor: str) -> dict[str, Any]:
     if task["status"] != "closed":
         raise MashuError(f"task '{task['name']}' is already open")
     # An open task in a removed project could be read but never written again.
-    projects.require_project(cur, task["project_id"])
+    projects.require_project_held(cur, task["project_id"])
     cur.execute(
         """
         UPDATE task

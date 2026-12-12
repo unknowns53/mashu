@@ -114,7 +114,7 @@ append-only の記録で、1 エントリが一度の痛みに対応する。
 
 Agent による新規採用は、エージェントの承認がオンのときだけ、明示指示の根拠を伴う `memory_admit` を通る。`memory_nominate` は候補を作るだけで採用せず、Agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**Agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として Agent の実行とは区別する。
 
-エージェントの承認がオンのとき、本文を渡された `memory_admit` は、Agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、Agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。Agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。
+エージェントの承認がオンのとき、本文を渡された `memory_admit` は、Agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、Agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。Agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。止まった応答も request ID とともに記録し、同じ request ID の再送には最初の停止応答を返して、`ledger` の行と候補の evidence を増やさない。
 
 エージェントの承認がオンのとき、`memory_admit` で `delivery='topic'` にまだ無い topic を指定するときは、発動条件の一文（`topic_trigger`）と、見出しを載せる Project（省略すると全セッション）を添える。topic は記憶の採用に進む直前に同じ transaction で作り、採用せずに止まった場合も、容量の判定などで拒否された場合も作らない。空の topic を残さないためである。作成の event には採用と同じ承認出所を記録する。発動条件が無いときは、何を渡せばよいかを示して拒否する。既にある topic に発動条件を渡せるのは、その topic と同じ発動条件・Project のとき（同じ request の再送）だけである。新しい topic の原典（5 節の source）は `topic_source` で添えられ、既にある topic に渡せるのは同じ source のときだけである。
 
@@ -267,7 +267,7 @@ Memories TUI の `c` とデスクトップアプリは、active な Memory と T
 | `memory_change_apply` | proposal version、対象 revision、conflict、承認根拠、request ID を照合して一度だけ適用する。エージェントの承認がオフなら replace の提案は適用しない |
 | `memory_redeliver` | User が指示した配信条件の変更を、redeliver 案の作成と適用まで一つの transaction で行う。Project は一つだけ取り、所属 Project が変わらなければほかの届け先を保つ。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
 | `memory_change_instructed` | User が指示した retire / replace / restore を、案の作成と適用まで一つの transaction で行う。replace の後継候補もその場で作る。エージェントの承認がオフなら replace は案の作成で止め、User が review で適用する。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
-| `memory_change_withdraw` | 不要になった pending Memory change を理由つきで取り下げる |
+| `memory_change_withdraw` | 不要になった pending Memory change を理由つきで取り下げる。User の指示で queue された replace（後継の kind が `user_explicit`）は取り下げられない |
 
 Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 
@@ -277,7 +277,7 @@ Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 |---|---|
 | `mashu` | 人向け dashboard。Attention / Memories / Work / Settings & health を開く |
 | `mashu gui` | 読み取り専用の一覧ページを 127.0.0.1 で配信する。書き込みの経路を持たない |
-| `mashu desktop-backend` | デスクトップアプリの子プロセス。標準入出力の JSON 一行ずつで、TUI と同じ人の操作と状態の照会に答える |
+| `mashu desktop-backend` | デスクトップアプリの子プロセス。標準入出力の JSON 一行ずつで、TUI と同じ人の操作と状態の照会に答える。アプリが付ける `MASHU_DESKTOP_APP=1` が無ければ、エージェントの承認をオンにする要求を拒否する |
 | `mashu status` | Active な Memory の総量と容量の使用量（`always` の規則が使う量と、最も重い開き方の二つ）、pending 件数、`ledger` の直近、配信失敗の疑い件数とその経路別の内訳（push された規則、読まれなかった topic、読まれた topic、guard、不明）、action を持つ topic ごとの直近 30 日の発火回数、記録された次の呼び出しの件数と、そのうち変わった割合 |
 | `mashu review` / `mashu review --changes` | nomination または Memory change proposal を読み、編集・適用・却下・取り下げ |
 | `mashu remember <body>` | User 明示。CLI で即時 active にする経路。本文は 120 字までで、理由は `--why` で evidence に残す。withdrawn / legacy conflict は理由を表示して個別 ID を確認する。`--until` を渡すと Temporary Context を作る |
@@ -295,6 +295,7 @@ Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
 | `mashu project` / `mashu folder` | Project の一覧と cwd 対応表（User のみ作成）。`mashu project --remove <name>` は、active な記憶・route・open な Task・未完了の topic・有効な Temporary Context・pending の候補や提案が残る Project を、残っているものを示して拒否する。一度も使われていなければ削除し、過去の記録が参照していれば archive する。archive した Project は一覧から外れ、名前は再利用できない |
 | `mashu bootstrap` | push される内容と token を表示 |
 | `mashu admin migrate` | migration 実行 |
+User の決定にあたるコマンド（`remember`（`--until` を除く）、`retire`、`restore`、`revise`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
 
 Review UI は nomination と Memory change proposal の一覧・個別画面を持つ。Memory change の詳細では対象本文、対象 revision、retire の種別、入力済み理由、evidence、conflict、後継または移動先を同時に読める。理由は編集して proposal version を更新できる。`y` で適用し、そのキー操作自体が直接承認になるため二度目の確認は挟まない。withdrawn / legacy の conflict を持つ項目は、最後のページまで表示するまで `y` を受け付けない。理由がどのページに載るかは本文の長さで変わるからである。対象 revision や conflict が表示後に変わっていれば適用を止め、先頭ページに戻して新しい情報を再読させる。容量の判定などで store が拒んだときは、決定にならず同じ proposal に留まり、拒否の文面がその場に出る。
 
@@ -310,7 +311,7 @@ id を取る引数は、表示される短縮 ID（先頭 8 文字）の前方�
 
 `show` は Memory・candidate・`ledger` の行を ID から非対話で読む経路である。dashboard の Memories でも Memory の evidence と revision history を読めるが、candidate と `ledger` の行は対象にしない。`ledger` の参照は記憶が配信の容量を使う理由そのものであり、どちらの経路でも retire の前に確認できる状態を保つ。
 
-## 8. スキーマ（12 表）
+## 8. スキーマ（Memory の 13 表）
 
 ```
 project           Project の一覧。User のみ作成・削除。過去の記録が参照する Project は archive する。Task もここに属する
@@ -324,14 +325,17 @@ memory_revision   本文の改訂履歴。append-only
 nomination        昇格候補。pending / admitted / declined
 memory_change     既存 Memory の retire / replace / restore / redeliver proposal
 temporary_context 期限つき条件
+temporary_context_project  期限つき条件が所属 Project のほかに届く Project
 event_log         全操作の記録。append-only
 ```
+
+Project State の表と、両者が使う表（`setting`、`schema_migration`、`oauth_code_used`）は docs/project-state.md 13 節に記す。
 
 pgvector と埋め込みモデルは使わない。拡張は pg_trgm のみ。
 
 `memory_nominate` と、採用せずに止まった `memory_admit` が返す nomination は `version` と evidence（根拠の `ledger` の行）のほかに `conflicts`（衝突した retire された Memory の id）を持つ。本文・project・kind・evidence・conflict が変わるたびに version を進め、候補 ID で採用する `memory_admit` は読み取った version を必須で照合する。conflict 配列に外部キーは張らないが、Memory 行は削除されず retire されるだけなので、書いた時点の id は後から必ず解決できる。
 
-`memory_change` は対象 Memory ID と revision、operation、変更内容、根拠、提案者、version、状態、承認根拠、idempotency request ID を保持する。replace 提案は読み取った後継 nomination version を受け取り、後継の本文、Project、kind、evidence、conflicts の snapshot を保持する。提案前または適用前に後継が変わっていれば拒否し、再読と提案更新を要求する。後継の delivery と project は提案に固定し、既定では旧 Memory から引き継ぐ。変更する場合は `successor_settings`（`delivery`・`project_id`、topic なら `topic`）として提案 version に含め、適用 event にも記録する。旧 Memory の retire と後継の採用は同じ transaction で確定する。replace の retirement_kind は `superseded` しか取り得ないので、省略されればそれを補う。
+`memory_change` は対象 Memory ID と revision、operation、変更内容、根拠、提案者、version、状態、承認根拠、idempotency request ID を保持する。replace 提案は読み取った後継 nomination version を受け取り、後継の本文、Project、kind、evidence、conflicts の snapshot を保持する。提案前または適用前に後継が変わっていれば拒否し、再読と提案更新を要求する。pending の replace 提案の後継は、照合で別の痛みや指示を合流させず、単独では採用できない。replace の提案を却下または取り下げると、後継の候補も declined になり、待ち行列には戻らない。後継の delivery と project は提案に固定し、既定では旧 Memory から引き継ぐ。変更する場合は `successor_settings`（`delivery`・`project_id`、topic なら `topic`）として提案 version に含め、適用 event にも記録する。旧 Memory の retire と後継の採用は同じ transaction で確定する。replace の retirement_kind は `superseded` しか取り得ないので、省略されればそれを補う。
 
 提案の形の誤りは、DB を読む前にまとめて調べ、一度の拒否で全部を返す（MCP では `problems` の一覧）。operation ごとに要るフィールドの欠落、その operation に当てはまらないフィールド、evidence の各項目の不備がこれに当たる。一度に一つずつ返すと、Agent は規則を一つ知るたびに呼び直すことになる。evidence の各項目は、kind が `ledger` か `trace` なら `id`、`artifact` なら `ref` で出所を指し、`observation` に何が分かったかを書く。出所を指さない observation だけの項目は受け付けない。会話の中のユーザーの発言は `ledger` の行を持たないので、`artifact` として `ref` に会話を指す参照を書き、`observation` に発言を引用する。
 

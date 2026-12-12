@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -51,6 +52,10 @@ from mashu.server import _failure, _plain
 from mashu.tokens import pushed_cost
 
 ACTOR = "user"
+#: Set by the desktop app on the backend it starts. An agent can run `mashu desktop-backend`
+#: too; without this it cannot turn agent approval on by writing to the pipe, though one that
+#: sets the variable on purpose can.
+APP_ENV_VAR = "MASHU_DESKTOP_APP"
 
 Args = dict[str, Any]
 
@@ -947,6 +952,11 @@ def approval_set(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
     on = args.get("agent_approval")
     if not isinstance(on, bool):
         raise MashuError("agent_approval is true or false")
+    if on and not os.environ.get(APP_ENV_VAR):
+        raise MashuError(
+            "turning agent approval on is the user's own act: use the Settings screen of the "
+            "desktop app, or run mashu approval on in a terminal"
+        )
     settings.set_switch(cur, "agent_approval", on, actor=ACTOR)
     return approval_get(cur, args)
 
@@ -959,11 +969,12 @@ def _checkout() -> str | None:
     return None
 
 
-def version(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
+def version(dsn: str | None, args: Args) -> dict[str, Any]:
     """The version the app runs, and the checkout it runs from.
 
     The app cannot always find the checkout from the executable it starts: on Windows, the
-    mashu in ~/.local/bin is a copy, not a link into the checkout's environment.
+    mashu in ~/.local/bin is a copy, not a link into the checkout's environment. It touches no
+    store, so it answers while the store is out of reach.
     """
     return {"version": __version__, "checkout": _checkout()}
 
@@ -1037,15 +1048,15 @@ OPERATIONS: dict[str, Operation] = {
     "route.save": route_save,
     "route.remove": route_remove,
     "limits.get": limits_get,
-    "version": version,
     "limits.set": limits_set,
     "approval.get": approval_get,
     "approval.set": approval_set,
     "schema.status": schema_status,
 }
 
-#: Operations that open their own transactions, given the connection string instead.
+#: Operations that open their own transactions, or need none, given the connection string.
 OWN_TRANSACTIONS: dict[str, Callable[[str | None, Args], dict[str, Any]]] = {
+    "version": version,
     "change.apply": change_apply,
     "schema.migrate": schema_migrate,
 }

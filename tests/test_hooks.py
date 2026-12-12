@@ -150,10 +150,15 @@ def test_a_marker_written_before_outcomes_were_kept_stays_silent(guarded):
     assert seen == []
 
 
-def test_status_shows_how_often_each_linked_topic_changed_the_next_call(committing_dsn, capsys):
+def test_status_shows_how_often_each_linked_topic_changed_the_next_call(
+    committing_dsn, capsys, monkeypatch
+):
     from uuid import uuid4
 
     from mashu import cli
+
+    # `remember` is the user's decision, typed at a terminal pytest's captured streams are not.
+    monkeypatch.setattr(cli, "_require_terminal", lambda *args: None)
 
     def run(*argv):
         code = cli.main(["--dsn", committing_dsn, *argv])
@@ -293,10 +298,15 @@ def test_a_guard_stays_silent_only_where_the_last_compaction_redelivered_its_top
     assert seen == [["guard", "--json", "--", "delegate"]]
 
 
-def test_bootstrap_prints_the_rules_of_the_topics_named_after_the_opening(committing_dsn, capsys):
+def test_bootstrap_prints_the_rules_of_the_topics_named_after_the_opening(
+    committing_dsn, capsys, monkeypatch
+):
     from uuid import uuid4
 
     from mashu import cli
+
+    # `remember` is the user's decision, typed at a terminal pytest's captured streams are not.
+    monkeypatch.setattr(cli, "_require_terminal", lambda *args: None)
 
     def run(*argv):
         assert cli.main(["--dsn", committing_dsn, *argv]) == 0

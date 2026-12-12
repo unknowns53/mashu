@@ -6,7 +6,11 @@ import pathlib
 
 import psycopg
 
+from mashu.capacity import LOCK_NAMESPACE
 from mashu.db import connect, has_table
+
+#: Advisory lock class, in the namespace capacity.py opened, that one migration run holds.
+LOCK_MIGRATE = 6
 
 MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[2] / "migrations"
 
@@ -55,14 +59,27 @@ def pending(cur: psycopg.Cursor, directory: pathlib.Path | None = None) -> list[
 
 
 def migrate(conninfo: str | None = None, directory: pathlib.Path | None = None) -> list[str]:
-    """Apply every pending migration and return the filenames applied."""
+    """Apply every pending migration and return the filenames applied.
+
+    Each migration commits on its own, so one that fails leaves those before it applied. The
+    lock is taken per transaction rather than per session so that it holds behind a pooler
+    that hands each transaction its own server connection.
+    """
     done: list[str] = []
     with connect(conninfo) as conn:
-        already = applied(conn)
+        conn.autocommit = True
+        with conn.transaction(), conn.cursor() as cur:
+            _lock(cur)
+            cur.execute(_LEDGER)
+            already = applied_names(cur)
         for path in migration_files(directory):
             if path.name in already:
                 continue
             with conn.transaction(), conn.cursor() as cur:
+                _lock(cur)
+                # Another run may have applied it while this one waited for the lock.
+                if path.name in applied_names(cur):
+                    continue
                 cur.execute(path.read_text())
                 cur.execute(
                     "INSERT INTO schema_migration (filename) VALUES (%s)",
@@ -70,6 +87,10 @@ def migrate(conninfo: str | None = None, directory: pathlib.Path | None = None) 
                 )
             done.append(path.name)
     return done
+
+
+def _lock(cur: psycopg.Cursor) -> None:
+    cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (LOCK_NAMESPACE, LOCK_MIGRATE))
 
 
 if __name__ == "__main__":

@@ -433,10 +433,16 @@ function pickMemory(id) {
   });
 }
 
+/** Counts detail loads, so that one answered late does not replace a selection made since. */
+let memoryDetailLoads = 0;
+
 async function loadMemoryDetail() {
+  const load = ++memoryDetailLoads;
   const row = memoryRow();
-  mem.detail = row && (mem.view === "active" || mem.view === "retired") ? await call("memory.get", { memory_id: row.memory_id }) : null;
-  if (mem.detail && mem.detail.status === "retired") await nameRetirement(mem.detail);
+  const detail = row && (mem.view === "active" || mem.view === "retired") ? await call("memory.get", { memory_id: row.memory_id }) : null;
+  if (detail && detail.status === "retired") await nameRetirement(detail);
+  if (load !== memoryDetailLoads) return;
+  mem.detail = detail;
   renderMemoryList();
   renderMemoryDetail();
 }

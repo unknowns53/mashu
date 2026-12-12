@@ -404,6 +404,19 @@ def test_superseding_rulings_links_successor_and_keeps_cap_without_withdrawal_wo
     settings.set_limits(cur, {"ruling_count": 2}, actor="user")
     held = _rule(cur, task_id, 2)
 
+    with pytest.raises(MalformedRequestError, match="at most one ruling"):
+        checkpoint(
+            cur,
+            tasks.task_get(cur, task_id),
+            rulings=[
+                {
+                    "ruling": "merged target to end of April",
+                    "user_instruction": "4月末まで広げて",
+                    "supersedes": [str(held[0]["ruling_id"]), str(held[1]["ruling_id"])],
+                }
+            ],
+        )
+
     updated = checkpoint(
         cur,
         tasks.task_get(cur, task_id),
@@ -411,21 +424,26 @@ def test_superseding_rulings_links_successor_and_keeps_cap_without_withdrawal_wo
             {
                 "ruling": "merged target to end of April",
                 "user_instruction": "4月末まで広げて",
-                "supersedes": [str(held[0]["ruling_id"]), str(held[1]["ruling_id"])],
-            }
+                "supersedes": [str(held[0]["ruling_id"])],
+            },
+            {
+                "ruling": "second target to end of May",
+                "user_instruction": "5月末まで広げて",
+                "supersedes": [str(held[1]["ruling_id"])],
+            },
         ],
     )
-    successor_id = updated["rulings"][0]["ruling_id"]
-    assert task_history.ruling_count(cur, [task_id])[task_id] == 1
+    successors = [r["ruling_id"] for r in updated["rulings"]]
+    assert task_history.ruling_count(cur, [task_id])[task_id] == 2
     assert len(updated["superseded_rulings"]) == 2
 
     expanded = task_history.expanded_task(cur, task_id, withdrawn_rulings=True)
-    assert [r["ruling_id"] for r in expanded["rulings"]] == [successor_id]
+    assert {r["ruling_id"] for r in expanded["rulings"]} == set(successors)
     assert {r["ruling_id"] for r in expanded["superseded_rulings"]} == {
         held[0]["ruling_id"],
         held[1]["ruling_id"],
     }
-    assert all(r["superseded_by"] == successor_id for r in expanded["superseded_rulings"])
+    assert {r["superseded_by"] for r in expanded["superseded_rulings"]} == set(successors)
 
     cur.execute("SELECT count(*) AS n FROM event_log WHERE event_type = 'ruling_superseded'")
     assert cur.fetchone()["n"] == 2
