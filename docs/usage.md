@@ -25,9 +25,11 @@
 | 画面 | できること |
 |---|---|
 | 判断待ち（Inbox） | candidate、Memory change proposal、close の提案を一覧に並べる。candidate の採用、却下、保留と文面の編集、proposal の適用、却下、取り下げ、close の提案の受け入れ。topic へ採用するときは、その場で新しい topic を作成できる |
-| メモリ（Memory） | active と retired の Memory、Temporary Context、Topic、「痛みの記録」（Ledger）の一覧と検索。事故報告の追加。根拠と revision を表示する。直接の登録、本文と理由の編集、配信先の変更、retire と復元、Temporary Context との相互変換 |
+| メモリ（Memory） | active と retired の Memory、Temporary Context、Topic の一覧と検索。根拠と revision の表示。直接の登録、本文と理由の編集、配信先の変更、retire と復元、Temporary Context との相互変換 |
 | 作業（Work） | active、dormant、closed の Task と Project。Task の作成、編集、lease（活動期限）の延長、休止（その場で dormant にする）、close、reopen と、Project の作成、編集、削除、フォルダの追加と削除。Project は作成時にフォルダも登録できる。検索欄に ruling や decision の ID（先頭 8 桁でよい）または語を入力すると、選んだ Task の詳細の中で一致した項目と Current State の欄に色が付き、畳まれた項目は開いて、最初に一致した項目まで表示が移る |
 | 設定（Settings） | 「状態」（容量、件数、知識があったのに起きた失敗）、「配信」（Bootstrap preview と配信量の上限）、「フォルダ」（Project の割当と、どの Project にも属さない「無視するフォルダ」の編集）、「一般」（エージェントの承認のオンオフ、ログイン時の起動、表示の言語）、「更新」（バージョンと更新、migration の適用） |
+
+メモリの「記録一覧」（Ledger）では、事故報告、直接登録した規則、User の指示、agent の置換案等を検索できる。設定の「記録件数」には、直近 30 日間に追加されたすべての記録を集計して表示する。
 
 </details>
 
@@ -97,6 +99,8 @@ mashu remember "The staging host is down" --until 2d
 ~~~
 
 ## 事故を記録する
+
+デスクトップアプリでは、メモリの「記録一覧」で「追加」を選択する。「事故を記録」画面で、何が起きたかと再発防止策を記入する。
 
 agent が `pain_report` で記録する内容は、CLI の `mashu pain` からも記入できる。記録するのは、知識が無かったために誤った作業を実際に行った incident のみである。同じことを調べ直しただけの手間は記録しない。
 

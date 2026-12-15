@@ -1,5 +1,4 @@
-// Memory: active rules, standing/expired temporary notes, topics, retired rules, and the pains
-// that rules are made from.
+// Memory: active and retired rules, temporary notes, topics, and ledger entries.
 "use strict";
 
 const mem = {
@@ -398,7 +397,6 @@ async function openProjectMemories(projectName) {
   await show("memories");
 }
 
-/** Open the pains recorded, such as from the count on the Settings status page. */
 async function openLedger() {
   mem.view = "ledger";
   memSeg.select("ledger");
@@ -1145,9 +1143,9 @@ function newTemporaryForm(target) {
     .catch(fail);
 }
 
-// ---------------------------------------------------------------- pains
+// ---------------------------------------------------------------- ledger
 
-/** What a pain says happened; a row that only records who wrote a rule says that instead. */
+/** Some entries identify who recorded a rule in place of an incident description. */
 function ledgerText(row) {
   const fixed = RECORDING_KINDS.includes(row.kind) ? fixedAccount(row.what) : null;
   return fixed ? t(`evidence.text.${fixed}`) : row.what;
