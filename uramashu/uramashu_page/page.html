@@ -157,6 +157,10 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 (() => {
   const ja = (navigator.language || "").toLowerCase().startsWith("ja");
   document.documentElement.lang = ja ? "ja" : "en";
+  if (ja) {
+    document.title = "裏摩周";
+    document.querySelector("h1").textContent = document.title;
+  }
   const T = ja
     ? {
         tasks: (n) => `未完了のタスク ${n} 件`, made: "作成", active: "進行中", dormant: "休止",

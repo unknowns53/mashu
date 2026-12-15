@@ -6,7 +6,7 @@
 
 ## 目次
 
-- [操作画面](#user-が操作する三つの画面) / [Uramashu](#uramashu裏摩周) / [更新](#更新)
+- [操作画面](#user-が操作する三つの画面) / [裏摩周](#裏摩周uramashu) / [更新](#更新)
 - [Memory の登録経路](#規則が-memory-になるまで) / [直接登録](#規則を直接登録する) / [事故の記録](#事故を記録する) / [review](#candidate-を-review-する)
 - [配信](#配信の仕組み) / [容量](#容量) / [Topic](#topic) / [原典の指定](#topic-の原典source)
 - [Project とフォルダ](#project-とフォルダ) / [Task の作成と再開](#project-と-task) / [Task の終了](#task-を閉じる)
@@ -59,9 +59,9 @@ mashu gui --port 8700 --no-open
 
 </details>
 
-## Uramashu（裏摩周）
+## 裏摩周（Uramashu）
 
-複数の Project の作業状況を一覧するための追加機能である。設定の「一般」にある Uramashu の「インストール」を選択すると、使用中の Mashu と同じ版を GitHub Releases から取得し、左のナビゲーションに Uramashu が追加される。取得済みの `uramashu.pyz` を使用する場合は「ファイルから…」を選択する。
+複数の Project の作業状況を一覧するための追加機能である。「設定」→「一般」の「裏摩周（Uramashu）」で「インストール」を選択すると、使用中の Mashu と同じ版を GitHub Releases から取得し、左のナビゲーションに「裏摩周」が追加される。取得済みの `uramashu.pyz` を使用する場合は「ファイルから…」を選択する。
 
 点の位置は各 Task の最終更新日、色と形は作業の段階を示す。Project 名を選択すると未完了の Task 全体、日付のセルを選択するとその日に最終更新した Task を表示する。「作業で開く」で該当する Task を編集できる。
 

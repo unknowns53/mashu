@@ -14,7 +14,7 @@ const STRINGS = {
     "nav.inbox": "判断待ち",
     "nav.memories": "メモリ",
     "nav.work": "作業",
-    "nav.uramashu": "Uramashu",
+    "nav.uramashu": "裏摩周",
     "nav.settings": "設定",
     "nav.refresh": "今すぐ確認",
     "nav.open_inbox": "判断待ちで開く",
@@ -538,6 +538,7 @@ const STRINGS = {
     "startup.disabled": "ログイン時に起動しないようにしました。",
 
     // Uramashu
+    "uramashu.heading": "裏摩周（Uramashu）",
     "uramashu.count": "件数",
     "uramashu.before": "以前",
     "uramashu.before_title": "直近 15 日より前",
@@ -552,14 +553,14 @@ const STRINGS = {
     "uramashu.uninstall": "アンインストール",
     "uramashu.choose": "ファイルから…",
     "uramashu.choose_title": "取得済みの uramashu.pyz を選ぶ（オフライン用）",
-    "uramashu.installed": "Uramashu をインストールしました。",
-    "uramashu.uninstalled": "Uramashu をアンインストールしました。",
+    "uramashu.installed": "裏摩周をインストールしました。",
+    "uramashu.uninstalled": "裏摩周をアンインストールしました。",
     "uramashu.ready": "インストール済み",
     "uramashu.outdated": "この Mashu の版と合わないため使っていません。インストールし直してください。",
     "uramashu.download_failed": "uramashu.pyz を取得できませんでした。接続を確認して、もう一度試してください。",
     "uramashu.not_released": "この版の uramashu.pyz は GitHub Releases にありません。",
-    "uramashu.unavailable": "Uramashu の照合には Mashu の Git チェックアウトが必要です。",
-    "uramashu.unsupported": "Uramashu を使うには Mashu 本体を更新してください。",
+    "uramashu.unavailable": "裏摩周の照合には Mashu の Git チェックアウトが必要です。",
+    "uramashu.unsupported": "裏摩周を使うには Mashu 本体を更新してください。",
     "uramashu.not_pyz": "uramashu.pyz ではないか、壊れています。インストール済みのものはそのままです。",
     "uramashu.wrong_version": "この uramashu.pyz は Mashu と版が違います。インストール済みのものはそのままです。",
     "settings.health.about": "容量、件数、知識があったのに起きた失敗",
@@ -1198,6 +1199,7 @@ const STRINGS = {
     "startup.disabled": "Mashu will no longer start at login.",
 
     // Uramashu
+    "uramashu.heading": "Uramashu",
     "uramashu.count": "Tasks",
     "uramashu.before": "Older",
     "uramashu.before_title": "Before the last 15 days",

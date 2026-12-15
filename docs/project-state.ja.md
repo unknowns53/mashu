@@ -415,15 +415,15 @@ dashboard は Attention / Memories / Work / Settings & health の四領域を持
 
 Work の `c` は選択中の Task だけを同じ close decision screen で開く。専用一覧、Work、CLI の `task close <id> --outcome ...` は、明示 outcome と proposal acceptance を別操作にする。proposal acceptance は画面に出した proposal と state を transaction 内で再照合する。stale 確認は proposal を受理するときだけで、reason の入力中に Ctrl+C を受けたら変更しない。
 
-**Uramashu（裏摩周）** は、未完了の Task を Project と最終更新日で一覧する任意のツールである。点は各 Task の最後の更新を示す。Project を選択するとその一覧を、日付のセルを選択するとその日に最終更新した Task を表示する。
+**裏摩周（Uramashu）** は、未完了の Task を Project と最終更新日で一覧する任意のツールである。点は各 Task の最後の更新を示す。Project を選択するとその一覧を、日付のセルを選択するとその日に最終更新した Task を表示する。
 
 ソースは同じリポジトリに置く。実行ファイルは本体の wheel・デスクトップアプリ・自動更新には含めず、GitHub Releases の `uramashu.pyz` として配る。
 
-**デスクトップアプリ**では、設定 → 一般の「インストール」で、実行中の Mashu と同じ版（beta を含む）の `uramashu.pyz` を取得する。取得先は `https://github.com/<owner>/<repo>/releases/download/v<version>/uramashu.pyz` で、`tools/update.sh` と同じく GitHub の origin があればそこを、なければ公式リポジトリを使う。取得中はほかの要求も待つ。ダウンロードは 8 MiB、約 30 秒を上限とする。手元にある `.pyz` は「ファイルから…」で選べる。
+**デスクトップアプリ**では、「設定」→「一般」の「裏摩周（Uramashu）」で「インストール」を選択すると、実行中の Mashu と同じ版（beta を含む）の `uramashu.pyz` を取得する。取得先は `https://github.com/<owner>/<repo>/releases/download/v<version>/uramashu.pyz` で、`tools/update.sh` と同じく GitHub の origin があればそこを、なければ公式リポジトリを使う。取得中はほかの要求も待つ。ダウンロードは 8 MiB、約 30 秒を上限とする。手元にある `.pyz` は「ファイルから…」で選べる。
 
 どちらの経路でも、アーカイブの `__main__.py`（256 KiB まで）と実行中の checkout の `uramashu/__main__.py` を改行を LF に揃えて照合する。完全一致した場合に限り、その内容を `~/.config/mashu/addons/uramashu.py` に原子的に保存する。照合できない場合や取得に失敗した場合は既存の導入を残す。「アンインストール」はこのファイルだけを消す。DB と手元の `.pyz` は変わらない。
 
-導入済みで照合が通る間だけ、左のナビの「作業」と「設定」の間に Uramashu が現れる。導入と削除は再起動なしで反映する。起動時の確認は DB に接続せず、非対応の backend ではナビに出さない。更新で照合が通らなくなったら設定から再インストールできる。
+導入済みで照合が通る間だけ、左のナビの「作業」と「設定」の間に「裏摩周」が現れる。導入と削除は再起動なしで反映する。起動時の確認は DB に接続せず、非対応の backend ではナビに出さない。更新で照合が通らなくなったら設定から再インストールできる。
 
 デスクトップアプリではナビの右側全体に一覧を表示する。「進行中」「休止」の切り替えと検索で表示対象を絞り込める。各 Project の右に「以前」と直近 15 日分のセルを配置し、点の色と形で phase を示す。一覧に表示中の Task について、障害と未解決の質問を Project ごとに集計する。障害の件数には赤い停止標識、未解決の質問数には黄土色の吹き出しを添え、0 件の欄は空欄とする。ウィンドウ幅が 860 px 以下の場合は Project 名の下にセルを配置する。
 

@@ -111,7 +111,7 @@ migrations/                  連番の SQL。mashu admin migrate が順に実行
 src/mashu/                   実装（remote.py が serve --http の認証）
 Dockerfile                   serve --http を動かすコンテナ
 desktop/                     Tauri のデスクトップアプリ（src-tauri/ が Rust、ui/ が画面）
-uramashu/                    Uramashu（別配布の uramashu.pyz）
+uramashu/                    裏摩周（別配布の uramashu.pyz）
 tests/                       実際の PostgreSQL に対するテスト
 tools/sessionstart_guard.py  SessionStart hook
 tools/pretooluse_guard.py    action 付き topic を示す PreToolUse hook

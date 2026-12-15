@@ -23,7 +23,7 @@ Mashu は、Claude Code や Codex など複数の AI agent が共有する外部
 |---|---|
 | インストールと動作確認 | [デスクトップアプリ](#デスクトップアプリから導入) / [コマンドライン](#コマンドラインから導入) / [導入の確認](#導入の確認) |
 | Agent から使う | [MCP server と hook の設定](docs/setup.ja.md) / [リモートから接続する](docs/setup.ja.md#リモートから接続する) |
-| 日常の操作 | [使い方](docs/usage.ja.md) / [Uramashu](docs/usage.ja.md#uramashu裏摩周) / [更新](docs/usage.ja.md#更新) |
+| 日常の操作 | [使い方](docs/usage.ja.md) / [裏摩周](docs/usage.ja.md#裏摩周uramashu) / [更新](docs/usage.ja.md#更新) |
 | コマンドと設定値 | [MCP tool](docs/reference.ja.md#mcp-tool) / [CLI](docs/reference.ja.md#コマンド一覧) / [環境変数](docs/reference.ja.md#環境変数) |
 | 開発 | [手元でビルドする](docs/development.ja.md#手元でビルドする) / [テスト](docs/development.ja.md#テスト) / [リリース](docs/development.ja.md#リリース) |
 | 仕様 | [Memory](docs/memory.ja.md) / [Project State](docs/project-state.ja.md) |

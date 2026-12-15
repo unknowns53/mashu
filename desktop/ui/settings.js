@@ -574,7 +574,7 @@ async function uramashuPart() {
   try {
     state = await call("uramashu.status");
   } catch {
-    return section(t("nav.uramashu"), null, h("p", { class: "sub", text: t("uramashu.unsupported") }));
+    return section(t("uramashu.heading"), null, h("p", { class: "sub", text: t("uramashu.unsupported") }));
   }
   await syncUramashuNav(state);
   const note = state.reason && state.reason !== "none" ? t(`uramashu.${state.reason}`) : state.installed ? t("uramashu.ready") : null;
@@ -588,7 +588,7 @@ async function uramashuPart() {
     );
   }
   return section(
-    t("nav.uramashu"),
+    t("uramashu.heading"),
     null,
     h("p", { class: "sub", text: t("uramashu.about") }),
     note ? h("p", { class: "sub", text: note }) : null,
