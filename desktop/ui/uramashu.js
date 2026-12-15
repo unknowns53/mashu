@@ -26,10 +26,9 @@ const uraSeg = segmented(
   ],
   ura.view,
   (view) => {
+    if (ura.view !== view) Object.assign(ura, { selected: null, cell: null });
     ura.view = view;
     ura.chosen = true;
-    ura.cell = null;
-    ura.selected = keepSelection(uraGroups().map((group) => group.id), ura.selected);
     renderUramashu();
   }
 );
@@ -40,13 +39,11 @@ const uraList = listPane(
     { class: "row search-row" },
     searchBox((query) => {
       ura.query = query;
-      ura.cell = null;
-      ura.selected = keepSelection(uraGroups().map((group) => group.id), ura.selected);
       renderUramashu();
     })
   )
 );
-const uraDetail = detailPane();
+uraList.pane.classList.add("ura-pane");
 
 function uraDayKey(date) {
   return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
@@ -98,22 +95,56 @@ function uraGroups() {
   return groups.sort((a, b) => instant(b.tasks[0].updated_at) - instant(a.tasks[0].updated_at));
 }
 
-function pickUramashu(id, cell = null) {
+/** Open a row, or one day of it; picking what is already open closes it. */
+function toggleUramashu(id, cell = null) {
+  const same = id === ura.selected && cell === ura.cell;
+  pickUramashu(same ? null : id, same ? null : cell, { day: cell });
+}
+
+/**
+ * Open a row (or none). The heading that was picked stays where it was on screen, so a long
+ * detail closing above it does not carry it away, and the focus returns to the same control.
+ * A click names that control in `clicked`, since a mouse click need not focus a button.
+ */
+function pickUramashu(id, cell = null, clicked = null) {
+  const scroller = uraList.list;
+  const anchorId = id ?? ura.selected;
+  const rowSel = anchorId == null ? null : `.ura-row[data-id="${CSS.escape(String(anchorId))}"]`;
+  const focused = scroller.contains(document.activeElement) ? document.activeElement : null;
+  const day = clicked ? clicked.day : rowSel && focused?.closest(rowSel) ? focused.dataset.day : undefined;
+  const before = rowSel && scroller.querySelector(`${rowSel} .ura-head`)?.getBoundingClientRect().top;
   ura.selected = id;
   ura.cell = cell;
   renderUramashu();
+  const head = rowSel && scroller.querySelector(`${rowSel} .ura-head`);
+  if (!head) return;
+  if (before != null) scroller.scrollTop += head.getBoundingClientRect().top - before;
+  head.scrollIntoView({ block: "nearest" });
+  // Leave the first task visible when the picked heading was at the foot of the list.
+  const first = head.closest(".ura-row").querySelector(".entry .text");
+  if (first) {
+    const bottom = first.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+    const space = head.getBoundingClientRect().top - scroller.querySelector(".ura-scale").getBoundingClientRect().bottom;
+    scroller.scrollTop += Math.max(0, Math.min(bottom + 8, space - 4));
+  }
+  if (clicked || focused) (day ? scroller.querySelector(`${rowSel} [data-day="${day}"]`) : head)?.focus({ preventScroll: true });
 }
 
-/** The date scale the rows share, kept in the scrolling list so its columns line up with theirs. */
+/** The date scale the rows share, laid on the same columns as each row's name and cells. */
 function uraScale(days, todayKey) {
   return h(
     "div",
     { class: "ura-scale", "aria-hidden": "true" },
-    h("span", { text: t("uramashu.before"), title: t("uramashu.before_title") }),
-    days.map((date) => {
-      const key = uraDayKey(date);
-      return h("span", { class: key === todayKey ? "today" : null, title: key, text: String(date.getDate()) });
-    })
+    h("span", { class: "ura-scale-gap" }),
+    h(
+      "div",
+      { class: "ura-days" },
+      h("span", { text: t("uramashu.before"), title: t("uramashu.before_title") }),
+      days.map((date) => {
+        const key = uraDayKey(date);
+        return h("span", { class: key === todayKey ? "today" : null, title: key, text: String(date.getDate()) });
+      })
+    )
   );
 }
 
@@ -141,13 +172,7 @@ function uraCells(group, days, keys, todayKey) {
           "data-day": key,
           "aria-label": label,
           "aria-pressed": String(group.id === ura.selected && key === ura.cell),
-          on: {
-            click: (event) => {
-              event.stopPropagation();
-              pickUramashu(group.id, group.id === ura.selected && key === ura.cell ? null : key);
-              uraList.list.querySelector(`[aria-selected="true"] [data-day="${key}"]`)?.focus({ preventScroll: true });
-            },
-          },
+          on: { click: () => toggleUramashu(group.id, key) },
         },
         here.slice(0, URAMASHU_DOTS).map((row) => uraDot(uraPhase(row)))
       );
@@ -177,50 +202,47 @@ function uraLegend(groups) {
   );
 }
 
+function uraRow(group, days, keys, todayKey) {
+  const open = group.id === ura.selected;
+  return h(
+    "li",
+    { class: `item ura-row${open ? " open" : ""}`, "data-id": group.id },
+    h(
+      "div",
+      { class: "ura-line" },
+      h(
+        "button",
+        { type: "button", class: "ura-head", title: group.name, "aria-expanded": String(open), on: { click: () => toggleUramashu(group.id) } },
+        h("span", { class: `ura-badge ${uraHue(group.id)}`, "aria-hidden": "true", text: ([...String(group.name || "?")][0] || "?").toUpperCase() }),
+        h("span", { class: "ura-name", text: group.name }),
+        uraMarks(group)
+      ),
+      uraCells(group, days, keys, todayKey)
+    ),
+    open ? uraDetail(group, keys) : null
+  );
+}
+
+/** Redraw the rows. It never scrolls: only a pick moves the list, so a reload leaves it in place. */
 function renderUramashu() {
   const groups = uraGroups();
   const days = uraDays();
   const keys = new Set(days.map(uraDayKey));
   const todayKey = uraDayKey(days[days.length - 1]);
   const current = groups.find((group) => group.id === ura.selected);
-  if (ura.cell && !current?.tasks.some((row) => uraCellOf(row, keys) === ura.cell)) ura.cell = null;
+  if (!current || (ura.cell && !current.tasks.some((row) => uraCellOf(row, keys) === ura.cell))) {
+    ura.selected = null;
+    ura.cell = null;
+  }
   const nodes = [];
   if (groups.length) {
     nodes.push(uraScale(days, todayKey));
-    nodes.push(
-      h(
-        "ul",
-        { class: "list", role: "listbox" },
-        groups.map((group) =>
-          h(
-            "li",
-            {
-              class: "item ura-row",
-              role: "option",
-              "aria-selected": String(group.id === ura.selected),
-              "data-id": group.id,
-              on: { click: () => pickUramashu(group.id) },
-            },
-            h(
-              "div",
-              { class: "ura-head" },
-              h("span", { class: `ura-badge ${uraHue(group.id)}`, "aria-hidden": "true", text: ([...String(group.name || "?")][0] || "?").toUpperCase() }),
-              h("span", { class: "ura-name", text: group.name }),
-              uraMarks(group)
-            ),
-            uraCells(group, days, keys, todayKey)
-          )
-        )
-      )
-    );
+    nodes.push(h("ul", { class: "list" }, groups.map((group) => uraRow(group, days, keys, todayKey))));
     nodes.push(uraLegend(groups));
   } else {
     nodes.push(h("p", { class: "list-empty", text: ura.rows.length ? t("uramashu.empty_view") : t("uramashu.empty") }));
   }
   uraList.list.replaceChildren(...nodes.filter(Boolean));
-  const picked = uraList.list.querySelector('[aria-selected="true"]');
-  if (picked) picked.scrollIntoView({ block: "nearest" });
-  renderUramashuDetail(groups, keys);
 }
 
 function uraTask(row) {
@@ -241,21 +263,11 @@ function uraTask(row) {
   ];
 }
 
-function renderUramashuDetail(groups, keys) {
-  const group = groups.find((each) => each.id === ura.selected);
-  if (!group) {
-    uraDetail.mark(null);
-    uraDetail.inner.replaceChildren();
-    return;
-  }
+/** The open row's tasks, or only those of the picked day. */
+function uraDetail(group, keys) {
   const tasks = ura.cell ? group.tasks.filter((row) => uraCellOf(row, keys) === ura.cell) : group.tasks;
   const scope = ura.cell === URAMASHU_BEFORE ? t("uramashu.before_title") : ura.cell || t("common.all");
-  uraDetail.mark(`${group.id} ${ura.cell}`);
-  uraDetail.inner.replaceChildren(
-    h("h1", { class: "title", text: group.name }),
-    meta(named("work.view", ura.view), scope, t("uramashu.tasks", { n: tasks.length })),
-    entries(tasks, uraTask)
-  );
+  return h("div", { class: "ura-detail" }, meta(scope, t("uramashu.tasks", { n: tasks.length })), entries(tasks, uraTask));
 }
 
 /** Show or hide the nav item. Any failure, as from a backend without these operations, hides it. */
@@ -266,9 +278,7 @@ async function syncUramashuNav(state) {
     Object.assign(ura, { rows: [], selected: null, cell: null, view: "active", chosen: false, query: "" });
     uraSeg.select(ura.view);
     uraList.pane.querySelector("[data-search]").value = "";
-    uraDetail.mark(null);
     uraList.list.replaceChildren();
-    uraDetail.inner.replaceChildren();
     for (const key of [...lastResults.keys()]) if (key.startsWith("uramashu.tasks ")) lastResults.delete(key);
     if (app.current === "uramashu") await show("settings");
   }
@@ -278,13 +288,20 @@ async function syncUramashuNav(state) {
 page("uramashu", {
   nav: "nav.uramashu",
   icon: "overview",
-  root: h("div", { class: "page" }, uraList.pane, uraDetail.pane),
+  root: h("div", { class: "page" }, uraList.pane),
   list: uraList.list,
   selected: () => ura.selected,
-  pick: (id) => pickUramashu(id),
+  // Moving onto the row that is already open, as at either end of the list, leaves it open.
+  pick: (id) => {
+    if (id !== ura.selected) pickUramashu(id);
+  },
+  keys: {
+    Escape: () => {
+      if (ura.selected) pickUramashu(null);
+    },
+  },
   drawFromLast: true,
   async load() {
-    const before = listIds(uraList.list);
     try {
       ura.rows = (await call("uramashu.tasks")).tasks;
     } catch (error) {
@@ -297,9 +314,6 @@ page("uramashu", {
       ura.view = "dormant";
       uraSeg.select("dormant");
     }
-    const next = keepSelection(uraGroups().map((group) => group.id), ura.selected, before);
-    if (ura.selected !== next) ura.cell = null;
-    ura.selected = next;
     renderUramashu();
   },
 });

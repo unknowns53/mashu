@@ -496,22 +496,58 @@ dialog .form-actions { justify-content: flex-end; }
   .detail { padding: 22px 24px 40px; }
 }
 
-/* uramashu: the date scale and every row's cells share one grid, so the days line up */
-.ura-scale, .ura-cells { display: grid; grid-template-columns: 34px repeat(15, minmax(0, 1fr)); gap: 1px; }
+/* uramashu: one pane across the page. The date scale and every row lay the name and the
+   16 cells on the same columns, so the days line up; below 860px the name goes above them. */
+.list-pane.ura-pane { --ura-label: 220px; flex: 1; width: auto; border-right: 0; }
+.ura-pane .list-head { flex-direction: row; align-items: center; gap: 12px; }
+.ura-pane .list-head .search-row { flex: 1; max-width: 360px; }
+.ura-scale, .ura-line { display: grid; grid-template-columns: var(--ura-label) minmax(0, 1fr); column-gap: 12px; align-items: center; }
+.ura-days, .ura-cells { display: grid; grid-template-columns: minmax(34px, 1fr) repeat(15, minmax(0, 1fr)); gap: 2px; }
 .ura-scale {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 6px 16px 4px 18px;
+  padding: 6px 16px 5px 18px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
   color: var(--text-3);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+.ura-days > span:first-child { font-size: 10px; }
 .ura-scale .today { color: var(--accent-text); font-weight: 600; }
-.ura-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ura-row { cursor: default; }
+.ura-row:hover { background: transparent; }
+.ura-row.open { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.ura-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-margin-top: 34px;
+}
+.ura-head:hover { background: var(--hover); }
+.ura-head[aria-expanded="true"] { background: var(--accent-soft); }
+.ura-head::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 0 1px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg);
+}
+.ura-head[aria-expanded="true"]::before { transform: rotate(45deg); }
 .ura-badge {
   flex: none;
   width: 20px;
@@ -527,9 +563,8 @@ dialog .form-actions { justify-content: flex-end; }
 .ura-mark { color: var(--warn); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ura-mark.blocker { color: var(--danger); }
 .ura-count { min-width: 16px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
-.ura-cells { margin-top: 6px; }
 .ura-cell {
-  height: 22px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -546,6 +581,8 @@ dialog .form-actions { justify-content: flex-end; }
 .ura-cell.on { background: var(--meter); cursor: pointer; }
 .ura-cell.on:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .ura-cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.ura-cell .ura-dot { width: 7px; height: 7px; }
+.ura-detail { max-width: 800px; margin-top: 10px; padding: 0 6px 4px; }
 .ura-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--p-none); vertical-align: middle; }
 .ura-dot.planned { background: transparent; box-shadow: inset 0 0 0 1.5px var(--p-planned); }
 .ura-dot.working { background: var(--p-working); }
@@ -565,11 +602,9 @@ dialog .form-actions { justify-content: flex-end; }
 .hue-6 { background: #4d7c3a; }
 .hue-7 { background: #9a4a5f; }
 .uramashu-actions { margin-top: 10px; flex-wrap: wrap; }
-.ura-row { scroll-margin-top: 30px; }
 @media (max-width: 860px) {
-  .ura-scale, .ura-cells { grid-template-columns: 28px repeat(15, minmax(0, 1fr)); }
-  .ura-scale { font-size: 9px; }
-  .ura-scale span:nth-child(odd):not(:first-child):not(.today) { visibility: hidden; }
+  .ura-scale, .ura-line { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  .ura-scale-gap { display: none; }
 }
 
 /* settings */
