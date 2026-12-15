@@ -1,24 +1,27 @@
 # Mashu Project State 仕様
 
-**Mashu は、覚えておくべきことと、いまやっていることを、同じ窓口から見えるようにする。ただし両者を同じものとしては扱わない。**
+Project State は、複数のセッションにまたがる作業について、現在の状態、User の決定および成果物の所在を記録する。
 
-Memory の中核原理
+Memory の schema と承認の条件については [Memory 仕様](memory.md) を参照。
 
-> 忘却による損害が実証された知識だけを常設化する
+[README](../README.md) | [Memory 仕様](memory.md) | [接続と設定](setup.md) | [使い方](usage.md) | [リファレンス](reference.md)
 
-は Project State があっても変わらない。Project State は、Memory とは種類の異なる情報である「現在の作業状態・試行・判断」を扱う。
+## 目次
 
-本書は Project State と、bootstrap・token budget の統合を定める。Memory の schema と信頼境界は `docs/memory.md` に記す。
+- [作業状態を記録する目的](#1-なぜ-project-state-を持つか) / [Memory との違い](#3-境界の扱い) / [成果物の参照](#4-成果物の参照)
+- [Project](#51-project) / [Task](#52-task) / [Current State](#53-current-state) / [Ruling](#54-rulinguser-の裁定) / [Checkpoint](#56-checkpoint)
+- [Task の終了](#6-task-の終了) / [活動期限](#7-activity-lease) / [配信量](#8-bootstrap-と-token-budget-の統合) / [書き込み](#9-書き込み規律)
+- [MCP tool](#121-mcp-tool) / [CLI とアプリ](#122-cli) / [スキーマ](#13-スキーマ) / [不変条件](#14-不変条件) / [評価指標](#15-評価指標)
 
 ## 1. なぜ Project State を持つか
 
-**作業状態に置き場が無いと、作業状態が Memory の入口に押し寄せる。**「この化合物だけ `_reopt2` が最終構造」「パイプラインの置き場所」のような、恒久規則ではなく特定プロジェクトの現況に属する事実は、やがて古くなる。プロジェクトが進めば最終構造の枝番も置き場所も変わるが、Memory の retire は人の手作業である。こうした事実が Memory に入ると、古くならないことを前提にした Memory の容量を、やがて古くなる事実が使う。
+例えば「この化合物だけ `_reopt2` が最終構造」という情報は、計算をやり直せば変わる。パイプラインの置き場所も同様である。これらを Memory に登録した場合、User がその都度改訂または廃止しなければ、既に古くなった情報が新規セッションに配信され続ける。
 
-**作業状態が分散していると、セッション再開のたびに現在地を拾い直すことになる。**複数マシン・複数 CLI で運用すると、現在どこまで進んだか・何を試して駄目だったか・なぜ今の方針なのかは、git 履歴・repository 内文書・Obsidian・過去の会話に分散し、Agent が一つの窓口から復元できない。
+一方、複数のマシンや CLI で作業すると、試行した条件や方針の決定理由は、git の履歴、リポジトリ内の文書、Obsidian、過去の会話等に分散する。セッションを開き直すたびにこれらを調べる必要がある。
 
-ただし「再開の失敗が誤った作業を生んだ」という incident の記録はまだ少ない。そこで 15 節の反証条件に stale-state incident と再開コストの指標を含め、この判断そのものを運用で検証可能にする。
+そこで、作業を再開するために必要な情報を Task ごとに管理する。再開時の誤認による事故の報告は少ないため、古い情報に起因する事故（stale-state incident）の件数と再開に要する作業量を評価対象とする（15 節）。
 
-作業日誌 Markdown への統合は採らない。Agent が追記を続ける自由文書は数万行の履歴になり、読む側の予算を必ず破る。
+作業日誌に追記する形式では、履歴が長くなるほど再開時に読み込む量が増加する。このため、現在の状態と履歴は分けて保存する。
 
 ## 2. 二種類の情報
 
@@ -30,11 +33,9 @@ Mashu
 └── Project State   現在の作業状態・試行・判断・成果物参照（本書）
 ```
 
-この二者を共通の knowledge 型へ一般化しない。`type = memory / task / state` のような万能 Entity は作らない。
+Memory と Project State を共通の型（`type = memory / task / state` 等）に統合しない。各項目が示す時点は以下のように異なる。
 
-時間的意味も混同しない。
-
-| 情報 | 主張していること |
+| 情報 | 意味 |
 |---|---|
 | Memory | 今後も守るべき |
 | Current State | この日時にそうであると最後に確認された |
@@ -42,51 +43,58 @@ Mashu
 
 ## 3. 境界の扱い
 
-**Product boundary は統合する。**repository・PostgreSQL・migration・MCP server・CLI・Project/Route・bootstrap・event_log・token budget・PII 拒否・短縮 ID 解決は一つであり、ユーザーと Agent からは `mashu` 一つだけが見える。
+Memory と Project State はリポジトリ、PostgreSQL、migration、MCP server、CLI（`mashu`）、Project / Route、bootstrap、event_log を共有する。配信量の管理、個人情報（PII）の検出と拒否、短縮 ID の解決も共通である。
 
-**Semantic boundary は分離する。**Memory と Project State は同じテーブルにも同じ lifecycle にも入れない。
+一方、登録や廃止の条件が異なるため、テーブルと lifecycle はそれぞれ独立させる。
+
+<details>
+<summary>Memory と Project State の比較</summary>
 
 | | Memory | Project State |
 |---|---|---|
 | 主目的 | 恒久的な失敗防止 | 作業の継続 |
-| 入口 | 損害の実証 | 作業の発生 |
-| 主な書き手 | User の直接操作、または明示指示を運ぶ Agent | Agent |
-| 決定境界 | Agent 独自の案は pending。明示指示の実行は出所を記録するが、server は真正性を認証しない | 日々の state 更新に都度の承認は不要 |
+| 登録の根拠 | 事故の報告または User の明示指示 | 作業の発生 |
+| 主な書き手 | User の直接操作、または明示指示を受けた agent | agent |
+| 決定境界 | agent 独自の案は pending。明示指示の実行は出所を記録するが、server は真正性を認証しない | 日々の state 更新に都度の承認は不要 |
 | 寿命 | 原則恒久 | 短い |
 | 更新 | 稀 | 頻繁 |
-| 古くなることへの対策 | 入口を絞る | lease による退場 |
+| 古くなることへの対策 | 採用時の審査と廃止 | 活動期限を過ぎると配信停止 |
 | bootstrap | 全量 push | active Task の索引 card のみ。Current State 全文は `task_get` |
 | 履歴 | revision | ruling と終了（定着・上書き・取り下げ）、close 時の checkpoint |
 | 終了 | retire / replace / restore。理由と retire の種類（`retirement_kind`）を記録 | close（User）/ dormant（lease） |
 
 Project State から Memory への昇格経路は作らない。作業中に恒久規則が見つかったなら、それは通常どおり `pain_report` の実証経路か、User の明示指示による `memory_admit` を通る。
 
+</details>
+
 ### 3.1 信頼境界 — 明示指示と Project State の継続更新
 
-Memory の信頼境界は `docs/memory.md` 4.1 節に定める。Agent は自分の判断で恒久 Memory の採用、retire、置換、復帰を行えない。Agent が独自に考えた変更は根拠つき proposal として pending に置く。一方、会話中のユーザー明示指示を Agent が運ぶ場合は、その指示を `user_instruction` として記録して同じセッションで実行できる。actor は Agent のまま残す。短い原文と会話参照は監査用であり、サーバーが指示の真正性を認証するものではない。Agent の有用性判断・confidence・ユーザーの沈黙は承認ではない。
+Memory の採用・廃止・置換・復帰について、agent 自身の判断による変更は提案として記録し、承認を待つ。User の明示指示がある場合、廃止・復帰・配信先の変更はその場で実行できる。新規採用と置換には、さらに「エージェントの承認」を有効にする必要がある（[Memory 仕様](memory.md#41-昇格admission) 4.1 節）。
 
-Project State は性質が異なる。ただし User の裁定（5.4 節）だけは Memory と同じ側に置き、User の言葉なしには書けない。Agent が書いた Current State のうち Task 名・goal・status・詳細件数からなる索引 card は、人の review を経ずに次のセッションの bootstrap へ push される。approach・open questions・blockers・next actions の本文は `task_get` で明示取得する。
+指示は `user_instruction` として記録し、実行者（actor）は agent とする。原文と会話参照は監査用であり、サーバーは指示の真正性を検証できない。agent の有用性判断や confidence、User が反対しなかったことを承認とみなさない。
 
-都度の承認を省く理由は、作業状態の性質にある。頻繁に変わるものに毎回人の確定を要求すれば書かれなくなり、書かれない state は存在しないのと同じである。恒久 Memory はこの性質を持たず、明示指示のない Agent の変更は proposal のまま残す。
+Project State では、User の裁定（5.4 節）の記録には User の言葉を必要とする。Current State は更新頻度が高いため、更新ごとの承認は不要とする。
 
-緩和の被害は三方向から bound する。
+次のセッションには、Task 名、goal、status、指定された phase および詳細の件数を記載した card を配信する。approach、open questions、blockers、next actions の本文は `task_get` で取得する。
 
-1. **サイズ** — bootstrap card と Current State 全文には別々に store が強制する hard limit がある（5.3 節）。長大な誤情報は物理的に書けず、詳細が常時注入を膨らませることもない
-2. **時間** — Activity Lease（7 節）により、活動の証拠が絶えた state は bootstrap から退場する
-3. **提示** — 正しさそのものは bound できないので、配信の形式で受ける。**Task card は「現在の真実」の顔で配信しない。**card には必ず最終確認日時を添え、「YYYY-MM-DD に最後に確認された索引」として提示する。Memory（今後も守るべき規則）と同じ顔をさせず、着手前の `task_get` を要求する
+agent が更新を忘れた場合や誤った情報を記載した場合に備え、以下の制限を設ける。
 
-Current State は、書き忘れても誤った情報が生まれない、という性質を持たない。セッションが作業したのに state を更新しなければ、次のセッションには古い card が届く。日付の明示はこの失敗を無くすのではなく、**受け手が古さを判定できる形にする**ための最低限である。Agent は card だけで着手せず、完全な task_id で `task_get` したうえ、日付が古ければ repository と artifacts で裏を取る。この規律は bootstrap と server instructions の両方が運ぶ。
+1. bootstrap card と Current State 全文には、それぞれ保存時に上限を適用する（5.3 節）。
+2. 活動期限（Activity Lease）を過ぎた Task は配信しない（7 節）。
+3. card に最終確認日を明記する。作業に着手する前に、完全な `task_id` を指定して `task_get` を実行する。
 
-## 4. Single storage ではなく single view
+最終確認日以降に行われた作業が Current State に反映されている保証は無い。日付が古い場合はリポジトリや成果物を確認する。この指示は bootstrap と MCP server の instructions の両方に記載する。
 
-Mashu は外部成果物を吸収しない。Git・Obsidian・repository 文書・実験データは、それぞれの場所が正本であり続ける。Mashu が持つのは「現在どうなっているか・何を試したか・なぜそうしたか・原典はどこか」だけである。
+## 4. 成果物の参照
+
+git、Obsidian、リポジトリ内の文書、実験データ等は、それぞれの保存先を原典とする。例えば、変更内容とその根拠は以下のように記載する。
 
 ```text
 result:   parser の error handling を実装
 evidence: git commit 9d12f5a
 ```
 
-で十分であり、diff・コード本文・ログを Mashu に複製しない。これは禁止事項として schema で強制する（5.4 節の文字上限がその実装である）。
+diff、コード本文、ログ等は複製しない。各項目には文字数の上限を設ける（5.3、5.4 節）。
 
 ## 5. Project State subsystem
 
@@ -96,19 +104,23 @@ evidence: git commit 9d12f5a
 
 Task の所属単位であり、そのフォルダで開いたセッションに届く規則と Task card の境界でもある。通常は repository または研究単位に対応する。Task は `task.project_id` で Project を指す。
 
-active Task card はその Task の Project のセッションにだけ配信し、unrouted session には配信しない。全セッションに届く Task は持たない。どの route にも当たらないフォルダのセッションには、bootstrap の `project_instruction` で、Project の規則と Task card が届いていないことと、`session_bootstrap` に `project` を渡せば読めることを返す。チャットのゲートウェイのように、サーバをどの Project のフォルダでもない場所で起動するクライアントのためである。名指しした Project は引き継がれないので、`project` を取るほかの tool にも渡す。「無視するフォルダ」はユーザーが選んだ結果なので、この文を返さない。CLI の `mashu bootstrap` もこの文を出さない。SessionStart hook がその出力の前に「session_bootstrap は済んでいる」と書くからである。`task_create` は `project` を省くと、セッションの cwd が属する Project に Task を置く。デスクトップアプリの作成フォームと `mashu project --add <name> --folder <path>` は、Project と、そのフォルダから Project への route を同じ transaction で登録する。フォルダの追加と「無視するフォルダ」への登録も含めて、そのフォルダが別の Project か無視の側に属していれば上書きせずに拒否する。保管された Project の Task は reopen を拒否する。open に戻しても書き込めないからである。Current State 全文は Project にかかわらず、Task IDを指定した `task_get` にだけ返す。
+active Task card はその Task の Project のセッションにだけ配信し、unrouted session には配信しない。
+
+どの route にも当たらないフォルダのセッションには、bootstrap の `project_instruction` で、Project の規則と Task card が届いていないことと、`session_bootstrap` に `project` を渡せば読めることを返す。チャットのゲートウェイのように、サーバをどの Project のフォルダでもない場所で起動するクライアントのためである。名指しした Project は引き継がれないので、`project` を取るほかの tool にも渡す。「無視するフォルダ」はユーザーが選んだ結果なので、この文を返さない。CLI の `mashu bootstrap` もこの文を出さない。SessionStart hook がその出力の前に「session_bootstrap は済んでいる」と書くからである。
+
+`task_create` は `project` を省くと、セッションの cwd が属する Project に Task を置く。デスクトップアプリの作成フォームと `mashu project --add <name> --folder <path>` は、Project と、そのフォルダから Project への route を同じ transaction で登録する。フォルダの追加と「無視するフォルダ」への登録も含めて、そのフォルダが別の Project か無視の側に属していれば上書きせずに拒否する。保管された Project の Task は reopen を拒否する。open に戻しても書き込めないからである。Current State 全文は Project にかかわらず、Task ID を指定した `task_get` にだけ返す。
 
 ### 5.2 Task
 
-一回の chat request ではなく、**継続して状態を保持する意味的な作業単位**である（例: 「schema 実装」「文献調査」「ポスター改稿」）。
+Task は複数のセッションにまたがる作業の単位である。例えば「schema 実装」「文献調査」「ポスター改稿」等を指す。
 
 保存される status は `open` / `closed` の二つだけである。active と dormant は保存されず、lease から導出する（7 節）。
 
-**生成時に重複照合を行う。**nomination が pending の候補と照合して同じ内容の二重登録を防ぐのと同じ理屈で、`task_create` は生成前に既存の open な Task（dormant 相当を含む）と名前・goal を pg_trgm で照合する。閾値以上の一致があれば新規作成せず候補を返し、Agent に既存 Task の継続か明示的な新規作成かを選ばせる。これが無いと、Agent が `task_search` で既存 Task を見つけ損ねるたびに Task が分裂し、state が二箇所に育つ。
+`task_search` で既存の Task を見落とした場合に同じ作業が二重に登録されるのを防ぐため、`task_create` は作成前に open な Task（dormant を含む）の名前と goal を pg_trgm で照合する。類似度が閾値以上の場合は候補を返し、既存の Task を継続するか、明示的に新規作成するかを agent に選択させる。
 
 ### 5.3 Current State
 
-Task の「今」だけを持つ。履歴を書かない。状態が変われば**置換**し、古い記述を残さない。
+Current State は Task の現況を記録する。更新時には該当する項目を置換し、過去の記述を残さない。
 
 置換はフィールドごとに行う。渡したフィールドは丸ごと置き換え、省いたフィールドは前の値を保ち、空文字か空リストを渡したフィールドは空になる。フィールドの中身へ継ぎ足すことはしない。goal と approach はめったに変わらないので、全フィールドの送信を求めると、status だけを書き換えるつもりの呼び出しが、エラーを出さずにこの二つを消してしまう。
 
@@ -116,9 +128,9 @@ Task の「今」だけを持つ。履歴を書かない。状態が変われば
 goal / approach / status_text / phase / open_questions / blockers / next_actions / updated_at / updated_by
 ```
 
-phase は作業がいまどの段階にあるかを `planned`・`working`・`verifying`・`waiting_user`・`waiting_external`・`blocked` の一語で示す。lifecycle（open / closed と active / dormant）、close proposal、blockers とは独立で、どの値からどの値へも変えられる。省けば前の値を保ち、空文字で未指定へ戻り、列挙外の値は拒否する。この列が無いときに書かれた state と、誰も指定していない state は NULL（未指定）であり、Mashu は推測で埋めない。Agent は書くことになっていた checkpoint に、離れる時点の phase を添える。分からなければ省き、phase を変えるためだけには書かない。close しても値は残すが、closed Task の表示には出さない。close で固定する checkpoint は phase を持たない。
+phase は作業がいまどの段階にあるかを `planned`・`working`・`verifying`・`waiting_user`・`waiting_external`・`blocked` の一語で示す。lifecycle（open / closed と active / dormant）、close proposal、blockers とは独立で、どの値からどの値へも変えられる。省けば前の値を保ち、空文字で未指定へ戻り、列挙外の値は拒否する。この列が無いときに書かれた state と、誰も指定していない state は NULL（未指定）であり、Mashu は推測で埋めない。agent は checkpoint の記録時に、作業を離れる時点の phase を指定する。段階が不明な場合は省略する。phase の変更のみを目的とした checkpoint は不要である。close しても値は残すが、closed Task の表示には出さない。close で固定する checkpoint は phase を持たない。
 
-**hard limit は store が強制する。**「簡潔に書け」という指示は情報量制御にならないので、DB / service 層で拒否する。
+上限を超過した場合は DB または service 層で書き込みを拒否する。
 
 ```text
 goal             80 chars
@@ -131,23 +143,32 @@ bootstrap card  200 estimated tokens / Task
 full detail     800 estimated tokens / Task
 ```
 
-goal と status は Project の全セッションへ card として push されるので、他のフィールドより短く抑える。status を「何をしたか」の日誌にすると、コミットのハッシュ・パス・測定値が並び、一つの Project の Task card の予算を使い切る。status は Task がいまどこにいるかを一、二文で言うためのフィールドで、したことは git log、コミットやパスは Artifact Reference、残りの作業は next_actions が持つ。上限は書き込む値にだけ掛け、書き換えずに引き継がれた値には掛けない。上限を締める前に書かれた state を、別のフィールドの更新のたびに書き直させないためである。DB の CHECK 制約はそのため 0004 の広い上限のまま残す。
+goal と status は Project の各セッションに配信するため、他の項目よりも上限を小さくする。status には現況を 1〜2 文で記載する。作業履歴は git log、コミットやパスは Artifact Reference、残りの作業は next_actions を参照する。
+
+文字数の制限は書き換える項目にのみ適用する。上限の引き下げ後、他の項目の更新に伴って既存の記録の修正が必要になることを避けるため、DB の CHECK 制約は 0004 の上限を維持する。
 
 上限の値は実測に合わせて変えてよい。bootstrap card は Task 名・goal・status・phase（指定時のみ）と、approach / open questions / blockers / next actions が存在することを示す件数だけから作る。full detail は全フィールドを含むが常時配信しない。長文が必要なら原典を Artifact Reference に置く。
 
-**上限までの距離を書き手に返す。**上限は拒否されて初めて知るものにしない。`task_get` と MCP の `task_create` / `task_checkpoint` の成功応答は `card_tokens`・`card_limit`・`card_remaining`・`detail_tokens`・`detail_limit` を含む。card 上限を超えた書き込みは、`field`・`limit`・`actual`・`unit`・`over_by` と、card の token を Task 名・goal・status_text・phase（指定時のみ）・詳細件数・行 overhead に割り振った `breakdown` を構造化して返す。内訳の合計は card の token 数に一致するので、Agent はどのフィールドを何 token 削れば通るかを試行せずに知れる。MCP の write がこの理由で拒否されたときは、本文を保存せず、拒否された書き込みの transaction とは別に `task_card_write_refused` を event_log に記録し、応答の `refusal_recorded` で記録できたかを示す。
+<details>
+<summary>MCP の応答と上限超過時の内訳</summary>
 
-フィールドごとの上限（文字数と件数）は、書き込みの前に全フィールドへかけ、超えたフィールドすべてを一度の拒否で `problems` と `over_limit`（`field`・`limit`・`actual`・`unit`）に並べて返す。一フィールドずつ拒否すると、Agent は超えたフィールドの数だけ往復する。上限の値は MCP の Tool 説明にもコードの定数から載せる。
+`task_get` と MCP の `task_create` / `task_checkpoint` の成功応答は `card_tokens`・`card_limit`・`card_remaining`・`detail_tokens`・`detail_limit` を含む。card 上限を超えた書き込みは、`field`・`limit`・`actual`・`unit`・`over_by` と、card の token を Task 名・goal・status_text・phase（指定時のみ）・詳細件数・行 overhead に割り振った `breakdown` を構造化して返す。内訳の合計は card の token 数に一致するので、agent はどのフィールドを何 token 削れば通るかを試行せずに知れる。MCP の write がこの理由で拒否されたときは、本文を保存せず、拒否された書き込みの transaction とは別に `task_card_write_refused` を event_log に記録し、応答の `refusal_recorded` で記録できたかを示す。
+
+フィールドごとの上限（文字数と件数）は、書き込みの前に全フィールドへかけ、超えたフィールドすべてを一度の拒否で `problems` と `over_limit`（`field`・`limit`・`actual`・`unit`）に並べて返す。一フィールドずつ拒否すると、agent は超えたフィールドの数だけ往復する。上限の値は MCP の Tool 説明にもコードの定数から載せる。
 
 MCP で全文の state を返すのは `task_get` だけである。検索結果、重複候補、楽観チェックで返す現在の state、write の成功応答は card view、つまり goal・status_text・phase（open で指定時のみ）・詳細の有無と件数・`updated_at`・`updated_by` だけを返す。全文を write の応答で返すと、読んだつもりのない state が文脈に積もり、card と full detail を分けた意味が薄れる。
 
-**追記は一箇所だけ許す。**`append_next_action` は next_actions に 1 件足すだけで他のフィールドに触れない。呼び出すのは痛みの記録（9 節の `work`）であって、state を読み終えたセッションではない。痛みは痛かった当人がその場で書くものである。置換は next_actions を丸ごと置き換え、読み取り時の `updated_at` も要求するので、置換で書かせれば、報告は既存の next actions を消すか、state を読みに行く往復のせいで行われないかのどちらかになる。上限・入口拒否・予算判定は置換とまったく同じものを通すので、追記で書ける state は置換でも書けた state に限られる。追記も `updated_at` を動かすため、追記前に読んだ置換は楽観チェックで拒否される。
+</details>
 
-**並行する置換は楽観チェックで受ける。**複数セッションが同じ Task を同時に更新しうる。`task_checkpoint` と User の state 編集は読み取り時の `updated_at` を添えて置換し、不一致なら拒否して現在の state を返す。この照合をせずに last-writer-wins で上書きすると、並行セッションの一方の作業が、何の記録も残さずに消える。
+例外として、事故報告に伴う作業（9 節の `work`）は `append_next_action` で next_actions に 1 件追加する。報告時に既存の next_actions を読み込まずに、他の項目や既存の作業を保持できる。入力内容と容量は置換時と同じ条件で検査する。追記時にも `updated_at` を変更するため、追記前の状態に基づく置換は拒否される。
 
-**予算境界の挙動も store が持つ。**Task card の予算は Project ごとに独立し、書き込みではなく配信で効かせる（8 節）。書き込みで拒否すると、Agent が Task を作るたびに予算が埋まり、拒否は「Task を close してほしい」という依頼として User に回るだけだからである。書き込みは拒否せず、bootstrap が最後の活動の新しい順に card を予算まで載せ、残りの Task は短い id・名前・最後の活動日だけを別の小さな予算の中で並べる。書き込みの応答は `card_share` を返し、その `unseated` が card を失った Task を名指す。別 Project の card は競合しない。full detail の本文はこの配信予算を消費せず、1 Task 800-token の上限で別に bound する。1 枚の card の 200-token の上限は、書き込みで拒否する。予算を超えたぶんを、書き手に知らせないまま切り詰めることはしない。
+複数セッションが同じ Task を同時に更新しうる。`task_checkpoint` と User の state 編集は読み取り時の `updated_at` を添えて置換し、不一致なら拒否して現在の state を返す。この照合をせずに last-writer-wins で上書きすると、並行セッションの一方の作業が、何の記録も残さずに消える。
 
-ただし**その Task 自身の card を小さくする書き込みは、予算を超えている状態からでも通す**。予算は設定値であり、card の重さは配信の形から計算されるので、どちらも誰も行を書き換えていないのに変わりうる。つまり書き込みを経ずに予算を超えた状態が成立する。そこで一律に拒否すると、他の active Task だけで予算を超えている場合、対象を空にしても総量が予算を下回らないため拒否される。「他を縮めろ」と言いながらその縮約自体を拒むので、抜け出す手段が無くなる。入口拒否の思想は保ったまま、card を縮めて予算に近づける書き込みだけを通す。
+Task card の合計の上限は Project ごとに配信時に適用する（8 節）。作成時に適用すると、新しい Task の作成に先立って他の Task の終了を User に依頼する必要が生じるためである。
+
+bootstrap には最終活動日時の新しい順に card を掲載する。上限に達した場合、残りは別枠で短縮 ID、名前、最終活動日のみを表示する。書き込み時の応答には `card_share` を含め、card が掲載されなくなった Task を `unseated` に示す。個々の card（200 token）と full detail（800 token）の上限を超えた場合は、内容を切り詰めずに書き込みを拒否する。
+
+ただし、設定変更等により既存の card や full detail が上限を超えている場合、変更後も超過している項目は、それぞれの token 数が変更前より減少するときに限り保存できる。一度に上限内まで短縮できない場合を考慮している。
 
 ### 5.4 Ruling（User の裁定）
 
@@ -160,11 +181,18 @@ ruling_settlement:   ruling_id / settled_in (500) / note (300) / created_at / cr
 ruling_supersession: ruling_id / supersedes_id / created_at / created_by
 ```
 
-`ruling` は Agent が User の決定を書き直した文、`user_instruction` は User の言葉の短い原文で、どちらも必須である。原文は Memory の `user_instruction` と同じく監査のための記録で、server は真正性を認証しない（3.1 節）。Agent 自身の判断は ruling にならず、置き換え式の approach に書く。
+`ruling` は agent が User の決定を書き直した文、`user_instruction` は User の言葉の短い原文で、どちらも必須である。原文は Memory の `user_instruction` と同じく監査のための記録で、server は真正性を認証しない（3.1 節）。agent 自身の判断は ruling にならず、置き換え式の approach に書く。
 
-**なぜ Agent に追記させないか。**Agent が試行（attempt）と判断（decision）を承認なしに追記し、有効な decision を毎回 `task_get` で返す形では、次のことが起きる。Memory の流入は User が一件ずつ通すので User の速さで頭打ちになるが、Task への流入は書き手の Agent が「次に要るか」を自分で判定するので、測定を回す Task では一日に十数件ずつ積もり、User が読んで裁ける量を超えた。件数の上限を掛けても、何を外すかは書き手が決めるので、Agent は関係のない古い決定を置き換えて枠を空け、1 件に何件分も詰め込んだ。さらに、Agent が自分で決めた測定の条件が User の決定と同じ「有効な決定」の形で返り、次のセッションはそれを合意済みの仕様として読んだ。一方で、試行の記録は要る場面で読まれず、Agent はセッションログを読みに行った。試行錯誤の正本はセッションログとプロジェクトの文書であり、Mashu に写しを持つ理由が無い。
+<details>
+<summary>裁定を User の決定に限定する理由</summary>
 
-**枠の大きさは User が決める。**一つの Task が持てる有効な ruling の件数（`ruling_count`、既定 10）と、ruling 1 件の字数（`ruling_chars`、既定 120）は、設定画面の「配信」にある「配信量の上限」で変えられる。件数の上限を超える書き込みは、同じ書き込みで終了する（定着・上書き・取り下げ）数が足す数以上でない限り拒否する。上限は書き込み後の件数に掛け、件数を増やさない書き込みは上限を超えた状態からでも通す。User が上限を下げても、すでにある ruling は消さない。拒否は `ruling_cap_refused` として event_log に数える（15 節）。
+試行（attempt）や判断（decision）を agent が随時追記する形式では、測定を繰り返す Task で 1 日に十数件の記録が作成され、User が内容を確認しきれなかった。件数に上限を設けても、無関係な過去の決定を置換したり、複数の決定を 1 件にまとめたりする例があった。
+
+また、agent が決定した測定条件と User の決定が同じ形式で `task_get` に表示され、次のセッションで合意済みの仕様と解釈されることがあった。一方、試行内容の確認にはセッションログが利用されていた。このため、試行錯誤の記録はセッションログとプロジェクトの文書に残し、裁定の対象を User の決定に限定する。
+
+</details>
+
+一つの Task が持てる有効な ruling の件数（`ruling_count`、既定 10）と、ruling 1 件の字数（`ruling_chars`、既定 120）は、設定画面の「配信」にある「配信量の上限」で変えられる。件数の上限を超える書き込みは、同じ書き込みで終了する（定着・上書き・取り下げ）数が足す数以上でない限り拒否する。上限は書き込み後の件数に掛け、件数を増やさない書き込みは上限を超えた状態からでも通す。User が上限を下げても、すでにある ruling は消さない。拒否は `ruling_cap_refused` として event_log に数える（15 節）。
 
 **ruling の終了は三種類に分ける。**一つの ruling は最大一度しか終了できない（DB trigger と service 層で排他を強制する）。
 
@@ -184,17 +212,23 @@ Mashu 外の正本への参照。
 task_id / kind / locator / label / created_at
 ```
 
-kind は `git_commit` / `git_branch` / `file` / `document` / `obsidian` / `issue` / `dataset` / `log` / `url` / `other`。本文は保存しない。Agent は `task_checkpoint` の `artifacts` として書く。参照は Task に結びつき、どの書き込みで作られたかは `task_state_replaced` の event が持つ（5.6 節）。
+kind は `git_commit` / `git_branch` / `file` / `document` / `obsidian` / `issue` / `dataset` / `log` / `url` / `other`。本文は保存しない。agent は `task_checkpoint` の `artifacts` として書く。参照は Task に結びつき、どの書き込みで作られたかは `task_state_replaced` の event が持つ（5.6 節）。
 
 ### 5.6 Checkpoint
 
-Agent が次のセッションへ作業を引き継ぐために打つ。渡すのは、User の裁定とその取り下げ、外部成果物の原典、goal・approach・blockers の変更、作業を止めるときと中断するときの状態である。進捗、試行の結果、測定、退けた案、次の一手の変更は渡さない。それらは commit とプロジェクトの文書が持つ。`task_checkpoint` は **Agent が Task の state を書く唯一の動詞である**。渡したフィールドだけを置き換え、省いたフィールドは前の値を保ち、空文字か空リストでフィールドを空にする。`name` を渡せば Task 名も変える（重複照合つき）。
+agent が既存の Task の Current State を更新するには `task_checkpoint` を使用する。作業の終了時または中断時の状態、goal・approach・blockers の変更、User の裁定とその取り下げ、外部成果物の所在を記録する。試行結果、測定値、棄却した案、進捗や次の作業の逐次的な変更は commit やプロジェクトの文書に記載する。
 
-**一つのセッションが一つの Task に書くのは、作業を止める前の一度とする。**作業の途中で受けた裁定もこの一度で書き、書くのはその時点でコードにも文書にも入っていない裁定だけにする。セッションの中で実装まで済んだ決定は commit が持ち、同じ内容の ruling を次のセッションが読む理由は無い。設計を詰めている間は裁定が二転三転し、そのたびに書くと、append-only の ruling に途中の案が残る。測定を回す Agent も数分ごとに status と次の一手を変え、そのたびに書く理由があると判断しやすい。そこで tool の説明で、すぐにまた書きたくなった内容は進捗か測定か固まっていない裁定なので、その場で commit か文書へ置くよう指示する。続けて書いた二回目に警告も拒否も付けない。拒否すると、一回目のあとに User が下した裁定が次のセッションへ配信されない。書き込みの event には MCP server のプロセスごとの id を session として記録し、同じセッションが何度書いたかを後から集計できるようにする。
+指定した項目は置換し、省略した項目は以前の値を保持する。空文字または空リストで内容を消去する。`name` を指定した場合は重複照合の上、Task 名を変更する。
 
-裁定・上書き・定着・取り下げ・外部成果物の原典は同じ呼び出しの `rulings`（任意で `supersedes`） / `settle_rulings` / `withdraw_rulings` / `artifacts` で渡す。state の置換とそれらの追記は一つの transaction で行い、文字上限・件数の上限・入口拒否・kind・終了対象の整合・楽観チェック・予算の検査は最初の行を書く前にすべてかけ、形の誤りと上限の超過は行とフィールドをまたいで一度の拒否にまとめて返す。一行でも拒否されれば state も履歴も書かない。履歴を書くための動詞を別に覚えさせずに済む。
+原則として、1 セッションにつき Task ごとに作業を離れる前の 1 回だけ記録する。検討途中の案が append-only の履歴に残らないよう、裁定はその時点でコードにも文書にも反映されていない User の決定に限る。実装済みの決定は commit を参照する。
 
-**呼び出しのたびに state のスナップショットを保存しない。**写しはほとんど読まれず、添える what_changed は commit log の言い直しになるからである。代わりに、任意の `what_changed` と、同じ呼び出しで書いた ruling・取り下げ・artifact の id を `task_state_replaced` の event に残す。Ruling と Artifact Reference はもともと Task に結びついているので、それで足りる。
+記録後に User が新たな決定をする場合もあるため、2 回目以降の呼び出しに対する警告や拒否は行わない。実行回数を集計できるよう、書き込みの event に MCP server のプロセスごとの ID を session として記録する。
+
+裁定と上書きは `rulings`（必要に応じて `supersedes` を指定）、定着は `settle_rulings`、取り下げは `withdraw_rulings`、外部成果物の所在は `artifacts` で指定する。
+
+Current State の置換と履歴の追記は同一の transaction で実行する。書き込み前に文字数、件数、入力内容、kind、終了対象の整合性、楽観的排他制御の条件および容量を確認する。形式の誤りと上限の超過は全行、全項目についてまとめて返す。1 件でも拒否された場合、いずれの変更も保存しない。
+
+呼び出しごとのスナップショットは参照される機会が少なく、変更内容も commit log と重複する。このため、`task_state_replaced` の event に任意の `what_changed` と、同時に記録した ruling・取り下げ・artifact の ID を残す。
 
 スナップショットの保存は close のときだけ行う（6 節）。close は終了時点の Current State と、close の outcome と理由を what_changed に持つ checkpoint 行を一つ作る。
 
@@ -202,15 +236,15 @@ Agent が次のセッションへ作業を引き継ぐために打つ。渡す�
 what_changed / 保存時点の Current State / evidence (artifact 参照。close 以外で保存された既存の行だけが持つ) / created_at / created_by
 ```
 
-Checkpoint は append-only の履歴であり、bootstrap には載らない。既存の行も消さず、`task_get` の `checkpoints` 展開と Work 画面で読める。そして **`task_checkpoint` は Task の終了ではない**。
+Checkpoint は append-only の履歴であり、bootstrap には載らない。既存の行も消さず、`task_get` の `checkpoints` 展開と Work 画面で読める。`task_checkpoint` を実行しても Task は終了しない。
 
 ### 5.7 要約を永続化しない
 
-session summary・daily summary・進捗レポートの類は保存しない。必要なら Current State・Ruling・Artifact Reference からその場で生成し、生成物を新しい正本にしない。要約の要約が育つと、読む側の予算を破る。
+セッションごとの要約、日報、進捗レポート等は必要に応じて Current State、Ruling、Artifact Reference から生成する。要約の重複を避けるため、生成物は Mashu に保存しない。
 
-## 6. Task の終了 — close は人だけ
+## 6. Task の終了
 
-Task の完了を Agent に推測させない。Agent が「実装は完了したと思われる」と判断しても `closed` にはできない。User が最後の手作業をする、User が結果を見て判断する、Agent が完了条件を誤認する、Agent の担当範囲だけが終わる、といった誤判定の形があるからである。
+Task の完了を agent に推測させない。agent が「実装は完了したと思われる」と判断しても `closed` にはできない。User が最後の手作業をする、User が結果を見て判断する、agent が完了条件を誤認する、agent の担当範囲だけが終わる、といった誤判定の形があるからである。
 
 ```text
 mashu task close                     決定の画面。open な Task を一覧し、1 件 1 打鍵、立っている提案はまとめて 1 確認
@@ -219,41 +253,36 @@ mashu task close <id>... --outcome   outcome: completed / abandoned / superseded
 
 close 時は最終 checkpoint を固定して残し、Task を bootstrap から除外する。state のスナップショットを保存するのはこのときだけで、行は終了時点の Current State と、`closed as <outcome>: <理由>` の what_changed を持つ（5.6 節）。理由は提案と同じく 500 字までで、接頭辞を足して what_changed の上限 500 字を超える分は what_changed の写しだけを切り詰める。全文は task の close_reason と、`task_closed` の event の detail に残る。reopen は close_reason を空にするが、event の全文は残る。ruling / artifact と過去の記録は保持する。closed の再開は `mashu task reopen <id>`（User のみ）。
 
-### 6.1 Close Proposal — 判定は渡さない、転記だけ消す
+### 6.1 Close Proposal
 
-原則が禁じているのは Agent が終了を**決める**ことであって、終了したと**言う**ことではない。両者を一緒に禁じると、Agent が status_text に「閉じてよい」と書き、User はその文を読み直し、ID をコピーし、そこに既に書かれている outcome を打ち直すことになる。18 件なら判断 18 回ではなく、判断 18 回と転記 18 回だ。消せるのは後者だけである。
+Task の終了は User が決定する。agent は終了を提案できる。例えば 18 件の Task について終了の可否を判断する場合、User が各 Task の ID や outcome を 18 件分転記する必要は無い。
 
-そこで Agent は `task_propose_close`（outcome と理由、理由は必須）で提案だけを置く。提案は Task の open / closed に一切影響せず、lease も延長しない（完了に見える Task を opening の先頭に留めてしまうため）。提案が立った状態で User が同じ outcome で close し、自分の理由を書かなかった場合、提案の理由がそのまま close_reason になる。同意した文をもう一度打たせないためである。outcome が違えば User は提案に反対したのだから、その理由は記録しない。
+`task_propose_close` では outcome と理由を必須とする。提案によって Task の open / closed は変化せず、活動期限も延長しない。User が同じ outcome で終了し、理由を省略した場合は提案の理由を close_reason とする。outcome が異なる場合、提案の理由は使用しない。
 
-提案は `task_state.updated_at` を控える。提案後に state が書き換えられていれば「追い越された提案」として表示され、決定の画面では 1 打鍵での受理ではなく確認を挟む。画面と repository が食い違っていると分かっている唯一の形だからである。
+提案時に `task_state.updated_at` を記録する。その後に state が更新された場合は「追い越された提案」と表示し、受理時に再確認する。
 
-決定の画面の `y` は、追い越されていない提案をすべて一度に受理する。閉じる Task の件数と ID、名前、提案された outcome を一画面に並べ、確認は一度だけ取る。各 Task は 1 件ずつの受理と同じ経路で閉じ、提案と state を transaction 内で再照合する。追い越された提案は残して 1 件ずつの判断に回す。途中で一件が失敗したらそこで止め、閉じた分はそのまま残す。提案はたいていそのままの outcome と理由で受理されるので、1 件ずつの打鍵は判断ではなく転記になるからである。
+決定画面の `y` で、提案後に更新の無い Task を一括で終了できる。件数、各 Task の ID、名前、outcome を一覧表示し、一度だけ確認する。各 Task は個別に受理するときと同様、transaction 内で提案と state を再照合する。途中で失敗した場合は処理を中断し、終了済みの Task はそのまま残す。追い越された提案は個別に判断する。
 
-## 7. Activity Lease — 沈黙は完了ではないが、現在でもない
+## 7. Activity Lease
 
-close を User に強制すると、忘れられた Task が、事実と合わなくなった state を永久に push し続ける。かといって沈黙を完了と解釈すれば、Agent に終了判定をさせないという 6 節の原則が裏口から破れる。この間を lease で取る。
+User が終了操作を忘れた場合にも古い状態を配信し続けないよう、Task には活動期限を設ける。期限を過ぎると配信を停止する。終了の判断は User が行う。
 
-open な Task は `last_activity_at` と `active_until` を持つ。`task_checkpoint` / User の state 編集と `task touch` が lease を延長する。逆に、デスクトップアプリの休止（`task.pause`）は `active_until` を現在より前にして、その場で dormant にする。既定は 14 日とし、計算のキュー待ちや査読待ちで正当に週単位の空白が生じる研究のリズムに対して短すぎるかどうかは、reactivate の頻度（15 節）で較正する。
+open な Task は `last_activity_at` と `active_until` を持つ。`task_checkpoint`、User による state の編集および `task touch` で活動期限を延長する。デスクトップアプリの休止（`task.pause`）は `active_until` を現在より前に設定し、その場で dormant にする。
 
-**dormant は保存された状態ではなく、導出される状態である。**
+既定の活動期限は 14 日である。計算のキュー待ちや査読待ちで数週間空く場合があるため、再開（reactivate）の頻度をもとに期限の妥当性を判断する（15 節）。
+
+active / dormant は以下の条件で判定する。
 
 ```text
 active  = open かつ now() <= active_until
 dormant = open かつ now() >  active_until
 ```
 
-遷移処理・常駐 worker は存在しない。読み出し側（bootstrap・task list）が判定するだけである。これにより「active→dormant の遷移の競合」という問題そのものが消え、reactivate は `task touch`（lease の再延長）と同じ操作になる。
+bootstrap と Task 一覧の取得時に判定するため、状態を変更する常駐 worker は不要である。`task touch` で活動期限を延長すれば再開できる。
 
-dormant の意味は「終了した」ではなく「**現在進行中である証拠が一定期間観測されていない**」である。
+dormant の Task は bootstrap の対象外とする。履歴は保持し、検索と再開を可能とする。Current State には「Last known state as of YYYY-MM-DD」と最終確認日を表示する（3.1 節）。
 
-```text
-silence ≠ completion
-silence = absence of evidence for current activity
-```
-
-dormant な Task は bootstrap に載らず、履歴は保持され、明示検索と reactivate が可能である。dormant の Current State を返すときは「Last known state as of YYYY-MM-DD」と明示し、現在の真実として提示しない（3.1 節の提示規律の一貫）。
-
-これで「User が README を直して close を忘れた」ケースは、14 日後に自動で bootstrap から消え、勝手に completed にもならず、後日検索すれば「この日が最後に確認できた状態」と返る。**終了を正しく判定できなくても、古くなった working state を配信し続けない。**
+例えば、README の修正後に User が Task の終了を忘れた場合、既定では 14 日後に配信が停止する。Task は open のまま残るので、後から作業内容を検索できる。
 
 ## 8. Bootstrap と token budget の統合
 
@@ -263,16 +292,18 @@ dormant な Task は bootstrap に載らず、履歴は保持され、明示検�
 1. Memory: always
 2. Memory: 現在 Project
 3. topic の見出し（名前・規則数・発動条件。本文は memory_list(topic=...) で読む）
-4. active Task の bootstrap card（完全な Task IDと最終確認日時を明示）
+4. active Task の bootstrap card（完全な Task ID と最終確認日時を明示）
 5. Temporary Context
 6. pending nomination 件数
 ```
 
 approach / open questions / blockers / next actions の本文、および Ruling / Checkpoint / Ledger / dormant / closed は載らない。card は有効な ruling の件数だけを details に出す。
 
-Task card は Task 名・goal・status と、指定されていれば phase をラベルつきで運び、approach / open questions / blockers / next actions は本文でなく存在と件数だけを示す。card は作業を開始するための state ではなく、どの Task の詳細を取得するか選ぶ索引である。各 row は MCP がそのまま `task_get` に渡せる完全な `task_id` を持ち、bootstrap 全体も「着手前に task_get」を明記する。これにより、存在を忘れて検索できない問題は card の push で防ぎ、詳細の常時注入は避ける。
+Task card は、再開する Task を選択するための索引である。Task 名、goal、status および指定された phase を表示し、approach、open questions、blockers、next actions は件数のみを示す。各 card には `task_get` に指定する完全な `task_id` を記載し、bootstrap には作業開始前に詳細を取得するよう明記する。
 
-既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信」にある「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。TOTAL に入る Memory・Task cards・名前だけの行（card overflow）・Temporary は、和も TOTAL を超える値にできず、超える保存は拒否する。bootstrap はこの上限を理由に配信を削らない。
+配信量の既定値は以下のとおりである。設定画面の「配信」にある「配信量の上限」で変更し、`setting` テーブルに保存する（[容量](usage.md#容量)）。環境変数は既定値の変更にのみ使用する。
+
+always は Memory、Memory・Task cards・Temporary は TOTAL、card 1 枚は Task cards と Task detail のいずれの上限も超えてはならない。また、Memory、Task cards、名前のみの行（card overflow）、Temporary の配分の合計が TOTAL を超える設定は保存できない。bootstrap で TOTAL に合わせて配信内容を削減する処理は行わない。
 
 ```text
 TOTAL            4000 tokens
@@ -283,42 +314,47 @@ TOTAL            4000 tokens
   Temporary       400
 ```
 
-重要なのは、**Agent に押し込まれる総量を Mashu が一元管理し、subsystem が互いの予算を暗黙に借りない**ことである。Task card の予算が余っていても Memory がそれを恒久的に使うことはなく、その逆もしない。Memory の容量は admission 時に、Task card は 5.3 節のとおり配信時に判定する。Memory は User が採るものなので入口で絞れるが、Task は Agent が作るので、入口の拒否は User への依頼にしかならないからである。`mashu status` は card の全 Project 合計ではなく、最も重い Project の active な card の合計を配信の予算と並べて表示する。full detail は「入りきらないため検索へ落とす」のではない。存在と取得先を必ず push したうえで、選んだ Task の既知の IDから決定的に pull する。Memory は存在自体を忘れるため本文 push が必要だが、Work は card が取得契機を運ぶため、この二段構造を取れる。
+Memory と Task card の上限は独立しており、一方の未使用分を他方に加算しない。Memory は採用時に、Task card の合計は配信時に判定する（5.3 節）。`mashu status` には、active な card の合計が最大の Project の使用量と上限を表示する。
+
+Memory の場合、未配信の規則の存在を agent が知らなければ、必要なときに参照できない。Task は card に ID が記載されているため、作業を再開する Task のみ `task_get` で詳細を取得できる。
 
 guard（`docs/memory.md` 5.2 節、action を持つ topic）は Durable Memory の配信機構であり、Project State はそこに使わない。
 
-## 9. 書き込み規律 — Agent が覚える動詞を最小にする
+## 9. 書き込み規律
 
-Agent の書き分けは次の三行に収まるように設計する。これを超える規律は server instructions に載せても守られない。
+agent が記録する内容と MCP tool の対応は以下のとおりである。
 
 ```text
-痛かった                  → pain_report
-User が覚えてと言った     → memory_admit
+事故が発生した            → pain_report
+User が記録を指示した     → memory_admit
 次のセッションへ引き継ぐ  → task_checkpoint
 ```
 
-task_checkpoint の `rulings` は User がその作業について決めたことを User の言葉つきで渡す引数であり、Agent の判断や発見を書く場所ではない。独立した動詞にはしないので、上の三行は増えない。
+`task_checkpoint` の `rulings` には、User がその作業について決定した事項を、User の言葉を添えて記載する。agent 自身の判断や調査結果は含めない。
 
-**痛みの答えには二つの形がある。**痛みを防ぐものが、毎回持っているべき規則とは限らない。一度直せば以後は何も覚えなくてよい変更 ＝ 作業は、規則ではない。
+事故の再発防止策は、継続して遵守する規則と、1 回の修正で完了する作業に区分する。
 
 ```text
-毎回持っていないと再発する    → prevention_kind=rule（既定）。候補になり、Memory に採るかを人が決める
-一度直せば終わる              → prevention_kind=work。候補にならず、task の next_actions へ入る
+規則の遵守が必要    → prevention_kind=rule（既定）。候補を作成し、User が採否を決定する
+1 回の修正で完了    → prevention_kind=work。候補を作成せず、Task の next_actions に追加する
 ```
 
-`prevention_kind=work` は review を回避する経路ではない。`ledger` の行はどちらの場合も書かれる。忘却によってどれだけの損害が出たかを数えるのは `ledger` だからである。変わるのは、review の対象に何を載せるかだけである。review でできる操作は確定・却下・保留の三つで、そこに「やる」は無い。作業を review の対象に載せると、確定も却下もできない項目が、Memory に採られるのを待ったまま残り続ける。`work` の `ledger` の行は自分では候補を作らず、後の報告に対して類似する `ledger` の行として示されるだけである。
+いずれの場合も事故を集計できるよう `ledger` に記録する。review は規則の採否を判断するためのものであり、確定・却下・保留のいずれも作業の実行には該当しない。このため、`prevention_kind=work` の記録からは候補を作成せず、以後の事故報告との照合に利用する。
 
-`task_id` を伴わない `work` は拒否せず記録し、**「どこにも提出されていない」と名指しして返す**。`ledger` の行は `filed_task` が NULL のまま残るので、後から未提出の作業を数えられる。Task を立てていない場面で痛みの記録そのものが失敗する方が高くつく、という判断である。
+Task の作成前でも事故を記録できるよう、`task_id` の無い `work` も受け付ける。この場合は Task に登録されていない旨を返し、`ledger` の `filed_task` を NULL として未登録件数を集計できるようにする。
 
-記録漏れは起こる前提で設計する。checkpoint が打たれなかったセッションの被害は「次のセッションが古い日付の state を見て、裏を取りに行く」であり（3.1 節）、誤情報の自動生成より安全側にある。記録率は instructions と hooks（Stop フックでの促し等）で改善するが、記録の強制はしない。
+checkpoint の記録を忘れた場合、次のセッションでは最終確認日を参照し、原典を確認する（3.1 節）。instructions や hook（Stop hook での通知等）で記録を促すが、強制はしない。
 
 書き込み権限の全体は次のとおり。
 
-| 書けるもの | Agent | User |
+<details>
+<summary>agent と User がそれぞれ実行できる操作</summary>
+
+| 書けるもの | agent | User |
 |---|---|---|
 | pain / nomination | ○ | ○ |
 | task 作成・state・checkpoint・artifact | ○ | ○ |
-| ruling の記録・上書き・取り下げ | User の言葉を運ぶときだけ | デスクトップアプリから追加・上書き・取り下げ可 |
+| ruling の記録・上書き・取り下げ | User の言葉を引用する場合のみ | デスクトップアプリから追加・上書き・取り下げ可 |
 | ruling の定着（`settle_rulings`） | 正本参照（`settled_in`）を添えるときだけ | デスクトップアプリから定着可 |
 | task close / reopen | × | ○ |
 | close proposal（提案のみ・決定ではない） | ○ | ○（取り下げ） |
@@ -328,9 +364,11 @@ task_checkpoint の `rulings` は User がその作業について決めたこ�
 | Project / Route | × | ○ |
 | Topic | 明示指示どおりの採用・配信変更に伴う作成のみ | ○（適用された redeliver / replace 提案でも作られる） |
 
-## 10. PII と入口拒否
+</details>
 
-Memory と同じ入口拒否（`redact.py`、commit hook と共用の禁止パターン。`docs/memory.md` 4 節）を Project State の全書き込みに適用する。本名・所属・学籍番号・secret・token・ホームディレクトリを含む絶対パス。検査ファイルが読めないときは「合格」ではなく「検査できなかった」と報告したうえで書き込みを通す（`unchecked` の印が結果に付く）。artifact の `locator` は参照なので、Memory 側の参照と同じくホームディレクトリを `~` に書き換えてから検査する。
+## 10. 個人情報（PII）を含む入力の拒否
+
+Memory と同じ検査（`redact.py`、commit hook と共用の禁止パターン。`docs/memory.md` 4 節）を Project State の全書き込みに適用する。本名・所属・学籍番号・secret・token・ホームディレクトリを含む絶対パス。検査ファイルが読めないときは「合格」ではなく「検査できなかった」と報告したうえで書き込みを通す（`unchecked` の印が結果に付く）。artifact の `locator` は参照なので、Memory 側の参照と同じくホームディレクトリを `~` に書き換えてから検査する。
 
 ## 11. 自動処理は決定的なもののみ
 
@@ -346,12 +384,15 @@ Memory 関連 Tool は `docs/memory.md` 7.1 節に記す。`session_bootstrap` �
 |---|---|
 | `task_create` | 重複照合つきの Task 作成（5.2 節） |
 | `task_get` / `task_search` / `project_list` | 明示取得・検索 |
-| `task_checkpoint` | Agent が state を書く唯一の Tool。Current State（phase を含む）の置換と任意の Task 名変更（楽観チェック・重複照合・hard limit・予算判定つき）+ ruling の記録・上書き・定着・取り下げ、artifact の追記。state のスナップショットは保存しない（5.6 節） |
+| `task_checkpoint` | agent が state を書く唯一の Tool。Current State（phase を含む）の置換と任意の Task 名変更（楽観チェック・重複照合・hard limit・予算判定つき）+ ruling の記録・上書き・定着・取り下げ、artifact の追記。state のスナップショットは保存しない（5.6 節） |
 | `task_propose_close` / `task_withdraw_close_proposal` | 終了の提案と取り下げ（6.1 節） |
 
-有効な ruling は `task_get` が常に返し、artifact と close の checkpoint は `task_get` の展開引数として提供し、Tool 数の増殖を避ける。全文の state を返すのは `task_get` だけで、他の Task 系 Tool は card view と予算を返す（5.3 節）。**`task_close` は Agent 用 MCP に置かない。**提案は close ではないので `task_propose_close` はこの禁止に触れない。
+有効な ruling は `task_get` が常に返し、artifact と close の checkpoint は `task_get` の展開引数として提供し、Tool 数の増殖を避ける。全文の state を返すのは `task_get` だけで、他の Task 系 Tool は card view と予算を返す（5.3 節）。**`task_close` は agent 用 MCP に置かない。**提案は close ではないので `task_propose_close` はこの禁止に触れない。
 
 ### 12.2 CLI
+
+<details>
+<summary>Task 関連の CLI コマンド</summary>
 
 ```text
 mashu                           人向け dashboard。Attention / Memories / Work / Settings を開く
@@ -365,6 +406,8 @@ mashu task close <id>... [--outcome ...] / reopen <id>
 
 mashu pain --prevention-kind {rule,work} [--task <id>]   9 節の二つの形
 ```
+
+</details>
 
 dashboard は Attention / Memories / Work / Settings & health の四領域を持ち、各画面から戻るたびに件数を再集計する。Attention は review、close proposal、dormant Task を扱う。Work は active / dormant / closed Task と Project を閲覧・検索し、Current State、proposal、全履歴、artifact を表示する。User は Task の create / touch / close / reopen（デスクトップアプリでは休止も）に加え、open Task の名前・所属 Project・Current State と Project の名前を編集できる。編集入力は現在値を入力バッファへ入れて開き、全文の再入力ではなく既存値の部分修正として扱う。現在値を人が訂正する経路であり、ruling・checkpoint・artifact と過去の記録は編集しない。Settings & health は status、現在の cwd に対する bootstrap preview、Project と route の作成・編集・削除、配信量の上限、エージェントの承認のオンオフ、migration を扱う。
 
@@ -418,19 +461,22 @@ Project State: task task_state task_checkpoint task_close_proposal
 
 DB / service 層のテストで保証する。
 
+<details>
+<summary>テストで確認する条件の一覧</summary>
+
 ```text
 Task lifecycle:
   ruling は User の言葉なしに記録・上書き・取り下げされず、定着には正本参照が必須で、一つの ruling は最大一度しか終了しない
   task_get は有効な ruling をすべて User の言葉つきで返し、終了した ruling や過去の attempt と decision を返さない
-  Agent は Task を close できない
-  Agent の close proposal は Task の status を変えない
+  agent は Task を close できない
+  agent の close proposal は Task の status を変えない
   沈黙は Task を close しない（lease は dormant 導出までしかしない）
   dormant な state は現在の真実として配信されない
   Task card は日付なしで配信されない
   Current State 全文は card だけでは配信されず、着手前に task_get する
 
 Memory:
-  Agent 独自の Memory change は pending proposal に留まる
+  agent 独自の Memory change は pending proposal に留まる
   明示指示の実行では actor と承認根拠を別に記録する
   MCP の承認出所は監査用であり、会話の真正性を認証しない
   active な Memory には必ず evidence がある
@@ -444,9 +490,14 @@ Bootstrap:
   総 token が hard cap を超えない
 ```
 
-## 15. 観測指標と、この設計が誤りだったと知る方法
+</details>
+
+## 15. 評価指標
 
 event_log から最低限次を測れるようにする。active / dormant Task 数、自動 dormant 率、reactivate 頻度、Task card と full detail の token 使用量、`task_card_write_refused` の件数と超過量、`ruling_recorded`・`ruling_settled`・`ruling_superseded`・`ruling_withdrawn`・`ruling_cap_refused` の件数、checkpoint の打たれた率、stale-state incident（古い state を信じて誤った作業が出た pain_report）、有った知識が使われなかった incident（Task の state や ruling、または指示ファイルや skill にあったのに、それを使わずに誤った作業が出た pain_report。`ignored_task_id` か `ignored_source` を渡すと `knowledge_unused` として数える）。
+
+<details>
+<summary>観測指標と解釈の一覧（15 項目）</summary>
 
 | 観測 | 意味 |
 |---|---|
@@ -456,28 +507,30 @@ event_log から最低限次を測れるようにする。active / dormant Task 
 | active Task が増え続ける | lease が長すぎるか activity の定義が広すぎる |
 | dormant から頻繁に reactivate される | lease が短すぎる（研究のリズムに合っていない） |
 | User がほぼ close しない | dormant が機能していれば失敗ではない。close を lifecycle の必須条件と考えない |
-| ruling の枠が数日で埋まる、`ruling_cap_refused` が多い | User の言葉という入口が効いていない。Agent が細かな指示まで ruling にしていないか見る |
+| ruling の枠が数日で埋まる、`ruling_cap_refused` が多い | User の言葉という入口が効いていない。agent が細かな指示まで ruling にしていないか見る |
 | ruling の文を User が「そんなことは言っていない」と訂正する | 狭い許可を広げて書いている。言葉と並べる提示が効いていない |
-| 「前に試した」「前に決めた」の出し直しが増える | 試行と Agent の判断を Mashu から外した判断が誤り。プロジェクトの文書やログから引けていない |
+| 「前に試した」「前に決めた」の出し直しが増える | 試行と agent の判断を Mashu から外した判断が誤り。プロジェクトの文書やログから引けていない |
 | プロジェクトの文書が同じ速さで同じ中身に膨らむ | 問題は置き場でなく書き手の動機にある |
-| Agent が state を記録しない | instructions / hooks を改善する。記録漏れは誤情報の自動生成より安全 |
+| agent が state を記録しない | instructions / hooks を改善する。記録漏れは誤情報の自動生成より安全 |
 | stale-state incident が起きる | 日付つき提示と裏取り規律（3.1 節）が機能していない。配信形式を疑う |
 | 有った知識が使われなかった incident が起きる | 知識は届く場所にあったが、判断の瞬間に効いていない。Task なら ruling の書き方か、別の Task にある裁定を辿れないことを、指示ファイルなら文面か届き方を疑う。Memory に「そこを読め」という規則を足しても直らない |
 | Memory nomination が大量になる | Project State の情報を Memory へ安易に昇格させていないか疑う |
 | 再開の拾い直しが減らない | Project State そのものの誤りを疑う。1 節の動機が反証されたことになる |
 
-成功条件。新セッションで bootstrap card から継続対象を短時間で選び、`task_get` 1 回で現在地を復元できる。User が決めたことを出し直さない。Agent が長大な作業日誌を生成できない。User が close を忘れても古くなった card が push され続けない。そして作業状態が Memory の容量を圧迫しない。
+</details>
+
+新規セッションで card から継続する Task を選択し、`task_get` 1 回で作業を再開できることを目標とする。User が既に決定した事項の再提案、作業日誌の肥大化、古い card の継続的な配信を防止し、作業状態によって Memory の容量が制限されないようにする。
 
 ## 16. 非目標と、持たない機構
 
 Mashu は、chat history の全保存・AI 日記・Git / Obsidian / Issue tracker の置き換え・document management・vector knowledge base・自律的な project manager・完了の自動判定・universal semantic memory のいずれでもない。
 
-speculative extraction・Session End Extraction・LLM sweeper・pgvector・unified Knowledge Entity・未審査知識の配信・まとめて行う Review・stale の自動書き換え・Agent の自律的な Memory の採用や retire・AI による Task 完了判定は持たない。明示指示に従う Memory 操作は `docs/memory.md` 4.1 節の provenance を伴う。
+speculative extraction・Session End Extraction・LLM sweeper・pgvector・unified Knowledge Entity・未審査知識の配信・まとめて行う Review・stale の自動書き換え・agent の自律的な Memory の採用や retire・AI による Task 完了判定は持たない。明示指示に従う Memory 操作は `docs/memory.md` 4.1 節の provenance を伴う。
 
-## 17. 中心命題
+## 17. 記録と配信の原則
 
-> **人間と Agent が毎回読むものは極小にする。大量に残すものは履歴として隔離する。恒久化するものには実証を要求する。そして現在の状態は、それが最後に確認された日付とともにしか語らせない。**
+Memory は根拠を確認して採用する。agent 独自の提案は pending とし、User の明示指示による操作は出所を記録する。指示の真正性は検証できない。
 
-Memory は少なく、強く保つ。Agent 独自の案は pending とし、明示指示を受けた Agent の実行は出所を残すが、記録は認証ではない。Current State は Agent が頻繁に置換するが、常時配信するのは小さな日付つき card だけで、全文は既知の Task IDから必要時に読む。履歴は残すが配信しない。Artifacts は複製せず参照する。Task の完了は人が決め、進行中かどうかは活動の証拠が決める。
+Current State は agent が更新し、最終確認日を付した card を配信する。全文は Task ID を指定して取得する。履歴は配信せず、外部成果物は原典を参照する。
 
-> **沈黙を完了と解釈しない。だが沈黙した Task を永遠に現在として配信もしない。**
+Task の終了は User が決定する。活動期限を過ぎた Task は open のまま配信対象から外れる。
