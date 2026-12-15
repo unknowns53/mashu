@@ -12,9 +12,19 @@ through the same functions the terminal screens call, and is answered on one lin
 from __future__ import annotations
 
 import dataclasses
+import http.client
+import io
 import json
 import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -992,6 +1002,224 @@ def schema_migrate(dsn: str | None, args: Args) -> dict[str, Any]:
     return {"applied": migrate.migrate(dsn)}
 
 
+# Uramashu: the optional overview, added from a released uramashu.pyz
+
+#: Where the added Uramashu is kept: per user on this machine, outside any project.
+URAMASHU_SAVED = Path.home() / ".config" / "mashu" / "addons" / "uramashu.py"
+#: A .pyz larger than this is not the released one; it is refused before it is opened.
+URAMASHU_PYZ_LIMIT = 8 * 1024 * 1024
+#: The largest __main__.py read out of the archive; the size its header claims is not trusted.
+URAMASHU_MAIN_LIMIT = 256 * 1024
+
+
+def _uramashu_reference() -> bytes | None:
+    """The add-on's source in the checkout this code runs from, line ends made LF.
+
+    Only the running code's own checkout is trusted, never the working directory: a .pyz is
+    accepted when its __main__.py is exactly this file, so nothing downloaded is ever run.
+    """
+    checkout = _checkout()
+    if checkout is None or Path(checkout) / "src" / "mashu" != Path(__file__).resolve().parent:
+        return None
+    try:
+        source = Path(checkout) / "uramashu" / "__main__.py"
+        return source.read_bytes().replace(b"\r\n", b"\n") or None
+    except OSError:
+        return None
+
+
+def _uramashu_saved() -> bytes | None:
+    try:
+        with URAMASHU_SAVED.open("rb") as stream:
+            return stream.read(URAMASHU_MAIN_LIMIT + 1)
+    except OSError:
+        return None
+
+
+def uramashu_status(dsn: str | None, args: Args) -> dict[str, Any]:
+    """Whether Uramashu was added, and whether this Mashu can still use it. Reads no store.
+
+    reason is null when usable, else "none" (not added), "unavailable" (this Mashu runs from
+    no checkout to check it against), or "outdated" (it no longer matches this Mashu).
+    """
+    saved, reference = _uramashu_saved(), _uramashu_reference()
+    if reference is None:
+        reason = "unavailable"
+    elif saved is None:
+        reason = "none"
+    elif saved != reference:
+        reason = "outdated"
+    else:
+        reason = None
+    return {"installed": saved is not None, "usable": reason is None, "reason": reason}
+
+
+def _uramashu_keep(source: Path | io.BytesIO, reference: bytes) -> None:
+    """Keep the __main__.py of a uramashu.pyz, if it is exactly this Mashu's own add-on.
+
+    The archive is only read: nothing in it is extracted, imported, or run. The kept file
+    replaces the earlier one in one rename, so a refused file leaves what was added before.
+    """
+    try:
+        with zipfile.ZipFile(source) as archive:
+            info = archive.getinfo("__main__.py")
+            if info.file_size > URAMASHU_MAIN_LIMIT:
+                raise MashuError("uramashu: the file is not uramashu.pyz")
+            with archive.open(info) as member:
+                text = member.read(URAMASHU_MAIN_LIMIT + 1)
+    except KeyError as error:
+        raise MashuError("uramashu: the file is not uramashu.pyz") from error
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError) as error:
+        raise MashuError("uramashu: the file is not uramashu.pyz or is damaged") from error
+    except OSError as error:
+        raise MashuError(f"uramashu: cannot read the file: {error.strerror or error}") from error
+    if text.replace(b"\r\n", b"\n") != reference:
+        raise MashuError("uramashu: the file is not the uramashu.pyz of this Mashu's version")
+    try:
+        URAMASHU_SAVED.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(prefix=".uramashu-", suffix=".py", dir=URAMASHU_SAVED.parent)
+    except OSError as error:
+        raise MashuError(f"uramashu: cannot write {URAMASHU_SAVED}: {error}") from error
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(reference)
+        os.replace(temp, URAMASHU_SAVED)
+    except BaseException as error:
+        Path(temp).unlink(missing_ok=True)
+        if isinstance(error, OSError):
+            raise MashuError(f"uramashu: cannot write {URAMASHU_SAVED}: {error}") from error
+        raise
+
+
+def _uramashu_needs_reference() -> bytes:
+    reference = _uramashu_reference()
+    if reference is None:
+        raise MashuError("uramashu: this Mashu does not run from a checkout to check it against")
+    return reference
+
+
+def uramashu_add(dsn: str | None, args: Args) -> dict[str, Any]:
+    """Add Uramashu from a uramashu.pyz the user chose, for a machine that cannot download it."""
+    source = Path(_text(args, "path")).expanduser()
+    reference = _uramashu_needs_reference()
+    try:
+        if not source.is_file():
+            raise MashuError("uramashu: the file is not uramashu.pyz")
+        size = source.stat().st_size
+    except OSError as error:
+        raise MashuError(f"uramashu: cannot read {source}: {error.strerror or error}") from error
+    if size > URAMASHU_PYZ_LIMIT:
+        raise MashuError("uramashu: the file is too large to be uramashu.pyz")
+    _uramashu_keep(source, reference)
+    return uramashu_status(dsn, args)
+
+
+#: The origins a release can come from, as tools/update.sh reads them.
+_GITHUB_ORIGIN = re.compile(
+    r"^(https://([^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)"
+    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$"
+)
+#: Where releases come from when origin is not on GitHub, as tools/update.sh does.
+URAMASHU_DEFAULT_REPOSITORY = "unknowns53/mashu"
+#: A download is given up after about this many seconds: the app's other requests wait on
+#: the same pipe meanwhile.
+URAMASHU_DOWNLOAD_SECONDS = 30
+
+
+def _uramashu_repository(checkout: str) -> str:
+    """owner/repo of the checkout's origin on GitHub; the URL never comes from the window."""
+    try:
+        url = subprocess.run(
+            ["git", "-C", checkout, "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            # On Windows git would otherwise flash a console behind the app.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        url = ""
+    url = url.removesuffix("/").removesuffix(".git")
+    match = _GITHUB_ORIGIN.match(url)
+    if match is None:
+        return URAMASHU_DEFAULT_REPOSITORY
+    slug = match.group(3)
+    if any(part.strip(".") == "" for part in slug.split("/")):
+        return URAMASHU_DEFAULT_REPOSITORY
+    return slug
+
+
+def _uramashu_download(url: str) -> bytes:
+    deadline = time.monotonic() + URAMASHU_DOWNLOAD_SECONDS
+    request = urllib.request.Request(url, headers={"User-Agent": "mashu-desktop"})
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        with urllib.request.urlopen(request, timeout=URAMASHU_DOWNLOAD_SECONDS / 2) as reply:
+            while chunk := reply.read1(64 * 1024):
+                size += len(chunk)
+                if size > URAMASHU_PYZ_LIMIT:
+                    raise MashuError("uramashu: the file is too large to be uramashu.pyz")
+                if time.monotonic() > deadline:
+                    raise MashuError("uramashu: the download took too long; try again")
+                chunks.append(chunk)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise MashuError(f"uramashu: no uramashu.pyz is released at {url}") from error
+        raise MashuError(f"uramashu: cannot download {url}: HTTP {error.code}") from error
+    except (http.client.HTTPException, OSError) as error:
+        reason = getattr(error, "reason", None) or error
+        raise MashuError(f"uramashu: cannot download {url}: {reason}") from error
+    return b"".join(chunks)
+
+
+def uramashu_install(dsn: str | None, args: Args) -> dict[str, Any]:
+    """Download the uramashu.pyz released with this very version, check it, and keep it.
+
+    Only the checkout's own GitHub repository and the running version name the file, so a
+    beta installs the beta's add-on and nothing from the window can point elsewhere. A
+    failed download changes nothing and can be tried again.
+    """
+    reference, checkout = _uramashu_needs_reference(), _checkout()
+    if checkout is None:
+        raise MashuError("uramashu: this Mashu does not run from a checkout to check it against")
+    url = (
+        f"https://github.com/{_uramashu_repository(checkout)}/releases/download/"
+        f"v{__version__}/uramashu.pyz"
+    )
+    data = _uramashu_download(url)
+    _uramashu_keep(io.BytesIO(data), reference)
+    return uramashu_status(dsn, args)
+
+
+def uramashu_remove(dsn: str | None, args: Args) -> dict[str, Any]:
+    """Delete the copy this app kept, and only that: a .pyz the user downloaded stays."""
+    try:
+        URAMASHU_SAVED.unlink(missing_ok=True)
+    except OSError as error:
+        raise MashuError(f"uramashu: cannot remove {URAMASHU_SAVED}: {error}") from error
+    return uramashu_status(dsn, args)
+
+
+def uramashu_tasks(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
+    """Every open task as the added Uramashu shapes it.
+
+    The kept bytes are read once, compared with the checkout's, and that same compared copy
+    is what runs, under a name that is not __main__ so its command line never starts. Nothing
+    is cached, so a removed or outdated add-on stops at the next read.
+    """
+    saved, reference = _uramashu_saved(), _uramashu_reference()
+    if saved is None:
+        raise MashuError("uramashu: not added")
+    if reference is None or saved != reference:
+        raise MashuError("uramashu: the added Uramashu does not match this Mashu; add it again")
+    namespace: dict[str, Any] = {"__name__": "mashu_uramashu_addon"}
+    exec(compile(saved, str(URAMASHU_SAVED), "exec", dont_inherit=True), namespace)
+    shape = namespace["_task"]
+    return {"tasks": [shape(row) for row in tasks.task_list(cur, activity="open")]}
+
+
 Operation = Callable[[psycopg.Cursor, Args], dict[str, Any]]
 
 OPERATIONS: dict[str, Operation] = {
@@ -1056,6 +1284,7 @@ OPERATIONS: dict[str, Operation] = {
     "approval.get": approval_get,
     "approval.set": approval_set,
     "schema.status": schema_status,
+    "uramashu.tasks": uramashu_tasks,
 }
 
 #: Operations that open their own transactions, or need none, given the connection string.
@@ -1063,6 +1292,10 @@ OWN_TRANSACTIONS: dict[str, Callable[[str | None, Args], dict[str, Any]]] = {
     "version": version,
     "change.apply": change_apply,
     "schema.migrate": schema_migrate,
+    "uramashu.status": uramashu_status,
+    "uramashu.add": uramashu_add,
+    "uramashu.install": uramashu_install,
+    "uramashu.remove": uramashu_remove,
 }
 
 #: The operations that only read, run in a READ ONLY transaction.
@@ -1088,6 +1321,8 @@ READS = frozenset(
         "approval.get",
         "version",
         "schema.status",
+        "uramashu.status",
+        "uramashu.tasks",
     }
 )
 

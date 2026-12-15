@@ -49,6 +49,7 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6 6 18",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  overview: "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01",
 };
 
 function icon(name) {
@@ -210,6 +211,11 @@ function friendlyError(text) {
   if (/a project needs a name/i.test(raw)) return t("error.project_name_required");
   if (/a task needs a name/i.test(raw)) return t("error.task_name_required");
   if (/cannot be empty|is empty; a Memory body/i.test(raw)) return t("error.empty_required");
+  if (/^uramashu: the file is (too large|not uramashu\.pyz)/.test(raw)) return t("uramashu.not_pyz");
+  if (/^uramashu: the file is not the uramashu\.pyz of this/.test(raw)) return t("uramashu.wrong_version");
+  if (/^uramashu: this Mashu does not run from a checkout/.test(raw)) return t("uramashu.unavailable");
+  if (/^uramashu: no uramashu\.pyz is released at/.test(raw)) return `${t("uramashu.not_released")}\n${raw.replace(/^uramashu: /, "")}`;
+  if (/^uramashu: (cannot download|the download took too long)/.test(raw)) return `${t("uramashu.download_failed")}\n${raw.replace(/^uramashu: /, "")}`;
   if (/is not a git checkout/.test(raw)) return t("setup.not_checkout");
   // checkout_set's refusal only: a capacity refusal also says "has no" and names a `mashu` command.
   if (/has no .*; run uv sync/.test(raw)) return t("setup.no_venv");

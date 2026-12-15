@@ -50,5 +50,8 @@ invoke("checkout_get").then((place) => {
   noteAfterSetup();
   setTimeout(checkUpdate, 3000);
   setInterval(checkUpdate, 24 * 60 * 60 * 1000);
-  show("inbox").catch(fail);
+  // Asked alone after the first page, so it never joins that page's batch of reads.
+  show("inbox")
+    .catch(fail)
+    .finally(() => syncUramashuNav());
 });

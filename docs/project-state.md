@@ -372,7 +372,17 @@ Work の `c` は選択中の Task だけを同じ close decision screen で開�
 
 **Uramashu（裏摩周）** は、未完了の Task を Project と最終更新日で一覧する任意のツールである。点は各 Task の最後の更新を示す。Project のアイコンで一覧を、日付のセルでその日の分を開ける。
 
-ソースは同じリポジトリに置く。実行ファイルは本体の wheel・デスクトップアプリ・自動更新には含めない。必要な人だけが GitHub Releases から `uramashu.pyz` を取得し、Mashu の checkout で `uv run python /path/to/uramashu.pyz` と実行する。`db.read_only` で読むだけで、自己完結の HTML を書き出してブラウザで開く（`--out`、`--no-open`）。再実行すれば現在の state で作り直す。HTML は Task の内容をそのまま含む私的なデータなので、既定の書き出し先は `~/.cache/mashu/uramashu.html` で、POSIX では所有者だけが読める。
+ソースは同じリポジトリに置く。実行ファイルは本体の wheel・デスクトップアプリ・自動更新には含めず、GitHub Releases の `uramashu.pyz` として配る。
+
+**デスクトップアプリ**では、設定 → 一般の「インストール」で、実行中の Mashu と同じ版（beta を含む）の `uramashu.pyz` を取得する。取得先は `https://github.com/<owner>/<repo>/releases/download/v<version>/uramashu.pyz` で、`tools/update.sh` と同じく GitHub の origin があればそこを、なければ公式リポジトリを使う。取得中はほかの要求も待つ。ダウンロードは 8 MiB、約 30 秒を上限とする。手元にある `.pyz` は「ファイルから…」で選べる。
+
+どちらの経路でも、アーカイブの `__main__.py`（256 KiB まで）と実行中の checkout の `uramashu/__main__.py` を改行を LF に揃えて照合する。完全一致した場合に限り、その内容を `~/.config/mashu/addons/uramashu.py` に原子的に保存する。照合できない場合や取得に失敗した場合は既存の導入を残す。「アンインストール」はこのファイルだけを消す。DB と手元の `.pyz` は変わらない。
+
+導入済みで照合が通る間だけ、左のナビの「作業」と「設定」の間に Uramashu が現れる。導入と削除は再起動なしで反映する。起動時の確認は DB に接続せず、非対応の backend ではナビに出さない。更新で照合が通らなくなったら設定から再インストールできる。
+
+中央の一覧は進行中・休止と検索で絞り込める。各 Project の行に直近 15 日と「以前」のセルを置き、点の色と形で phase を示す。行を選ぶと Project 全体、セルを選ぶとその日の分が右に新しい順で並ぶ。「作業で開く」で同じ Task へ移れる。`uramashu.tasks` は `tasks.task_list(cur, activity="open")` を読み、導入した `_task` で整形して返す。読み出すたびに保存したコードを checkout と照合し、照合したバイト列だけを実行する。Task 情報をファイルには書かない。
+
+**単独で使う場合**は Mashu の checkout で `uv run python /path/to/uramashu.pyz` と実行する。`db.read_only` で読むだけで、自己完結の HTML を書き出してブラウザで開く（`--out`、`--no-open`）。再実行すれば現在の state で作り直す。HTML は Task の内容をそのまま含む私的なデータなので、既定の書き出し先は `~/.cache/mashu/uramashu.html` で、POSIX では所有者だけが読める。
 
 短縮 ID の解決は Memory 側と同じ規則（表示される先頭 8 文字、4 文字未満と多重一致は候補を挙げて拒否）を共用する。
 

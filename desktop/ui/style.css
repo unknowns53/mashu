@@ -22,6 +22,12 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
   --font: "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace;
+  --p-planned: #9fb3ba;
+  --p-working: #148a8a;
+  --p-verifying: #2c66b8;
+  --p-waiting: #c48a2c;
+  --p-blocked: #c0504d;
+  --p-none: #6f8a93;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -45,6 +51,12 @@
     --ok: #6fcf97;
     --meter: #2e2e33;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
+    --p-planned: #6d8790;
+    --p-working: #3fbcb3;
+    --p-verifying: #6c9ee8;
+    --p-waiting: #dcae5c;
+    --p-blocked: #e2817c;
+    --p-none: #8aa6af;
   }
 }
 
@@ -482,6 +494,82 @@ dialog .form-actions { justify-content: flex-end; }
   .nav-item .badge { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; font-size: 10px; line-height: 16px; padding: 0 4px; }
   .list-pane { width: 280px; }
   .detail { padding: 22px 24px 40px; }
+}
+
+/* uramashu: the date scale and every row's cells share one grid, so the days line up */
+.ura-scale, .ura-cells { display: grid; grid-template-columns: 34px repeat(15, minmax(0, 1fr)); gap: 1px; }
+.ura-scale {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 16px 4px 18px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.ura-scale .today { color: var(--accent-text); font-weight: 600; }
+.ura-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ura-badge {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+.ura-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.ura-mark { color: var(--warn); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ura-mark.blocker { color: var(--danger); }
+.ura-count { min-width: 16px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.ura-cells { margin-top: 6px; }
+.ura-cell {
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.ura-cell.before { border-right: 1px dashed var(--line-strong); border-radius: 4px 0 0 4px; }
+.ura-cell.today { background: var(--hover); }
+.ura-cell.on { background: var(--meter); cursor: pointer; }
+.ura-cell.on:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ura-cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.ura-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--p-none); vertical-align: middle; }
+.ura-dot.planned { background: transparent; box-shadow: inset 0 0 0 1.5px var(--p-planned); }
+.ura-dot.working { background: var(--p-working); }
+.ura-dot.verifying { background: var(--p-verifying); border-radius: 1px; transform: rotate(45deg) scale(0.85); }
+.ura-dot.waiting_user { background: var(--p-waiting); }
+.ura-dot.waiting_external { background: transparent; box-shadow: inset 0 0 0 1.5px var(--p-waiting); }
+.ura-dot.blocked { background: var(--p-blocked); border-radius: 1px; }
+.ura-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 18px 14px; color: var(--text-3); font-size: 12px; }
+.ura-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.entry-head .when .ura-dot { margin-right: 2px; }
+.hue-0 { background: #0d5c75; }
+.hue-1 { background: #1f7a6d; }
+.hue-2 { background: #3b5ba5; }
+.hue-3 { background: #6a4c93; }
+.hue-4 { background: #8c5a2b; }
+.hue-5 { background: #2f6f8f; }
+.hue-6 { background: #4d7c3a; }
+.hue-7 { background: #9a4a5f; }
+.uramashu-actions { margin-top: 10px; flex-wrap: wrap; }
+.ura-row { scroll-margin-top: 30px; }
+@media (max-width: 860px) {
+  .ura-scale, .ura-cells { grid-template-columns: 28px repeat(15, minmax(0, 1fr)); }
+  .ura-scale { font-size: 9px; }
+  .ura-scale span:nth-child(odd):not(:first-child):not(.today) { visibility: hidden; }
 }
 
 /* settings */

@@ -549,8 +549,55 @@ async function approvalPart() {
   );
 }
 
+/** The pyz the user already has, for a machine that cannot reach GitHub Releases. */
+async function pickUramashuFile() {
+  let path = null;
+  try {
+    path = await window.__TAURI__.dialog.open({ directory: false, multiple: false, filters: [{ name: "uramashu.pyz", extensions: ["pyz"] }] });
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  if (typeof path !== "string" || !path) return;
+  uramashuChange(() => call("uramashu.add", { path }), t("uramashu.installed"));
+}
+
+/** Install or uninstall, then show or hide the nav item at once; no restart is needed. */
+function uramashuChange(work, done) {
+  return act(async () => {
+    await syncUramashuNav(await work());
+  }, done);
+}
+
+async function uramashuPart() {
+  let state;
+  try {
+    state = await call("uramashu.status");
+  } catch {
+    return section(t("nav.uramashu"), null, h("p", { class: "sub", text: t("uramashu.unsupported") }));
+  }
+  await syncUramashuNav(state);
+  const note = state.reason && state.reason !== "none" ? t(`uramashu.${state.reason}`) : state.installed ? t("uramashu.ready") : null;
+  const actions = state.installed
+    ? [button(t("uramashu.uninstall"), () => uramashuChange(() => call("uramashu.remove"), t("uramashu.uninstalled")), { kind: "small" })]
+    : [];
+  if (!state.installed || state.reason === "outdated") {
+    actions.unshift(
+      button(t("uramashu.install"), () => uramashuChange(() => call("uramashu.install"), t("uramashu.installed")), { kind: "small primary", disabled: state.reason === "unavailable" }),
+      button(t("uramashu.choose"), pickUramashuFile, { kind: "small quiet", title: t("uramashu.choose_title"), disabled: state.reason === "unavailable" })
+    );
+  }
+  return section(
+    t("nav.uramashu"),
+    null,
+    h("p", { class: "sub", text: t("uramashu.about") }),
+    note ? h("p", { class: "sub", text: note }) : null,
+    h("div", { class: "row uramashu-actions" }, actions)
+  );
+}
+
 async function generalSection() {
-  const [enabled, approval] = await Promise.all([invoke("plugin:autostart|is_enabled"), approvalPart()]);
+  const [enabled, approval, uramashu] = await Promise.all([invoke("plugin:autostart|is_enabled"), approvalPart(), uramashuPart()]);
   return [
     h("h1", { class: "title", text: t("settings.general") }),
     approval,
@@ -600,6 +647,7 @@ async function generalSection() {
         )
       )
     ),
+    uramashu,
   ];
 }
 
