@@ -7,8 +7,11 @@ const URAMASHU_BEFORE = "before";
 const URAMASHU_PHASES = ["planned", "working", "verifying", "waiting_user", "waiting_external", "blocked"];
 /** How many dots one day cell shows; the rest are counted in its label. */
 const URAMASHU_DOTS = 3;
-/** As many hue-N classes as style.css defines. */
-const URAMASHU_HUES = 8;
+/** The two counts a row shows beside its name, each in a place of its own so they line up. */
+const URAMASHU_FLAGS = [
+  { kind: "blocker", field: "blockers", label: "work.blockers" },
+  { kind: "question", field: "questions", label: "work.open_questions" },
+];
 
 const ura = {
   view: "active",
@@ -72,11 +75,20 @@ function uraDot(phase) {
   return h("span", { class: `ura-dot ${phase}`, "aria-hidden": "true" });
 }
 
-/** A colour that stays with a project across reloads, from its id. */
-function uraHue(id) {
-  let hash = 2166136261;
-  for (const char of String(id)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return `hue-${(hash >>> 0) % URAMASHU_HUES}`;
+/** A blocker or question mark: the same icon and colour in the row, the legend and the detail. */
+function uraFlag(flag, n = null) {
+  const text = t(flag.label);
+  return h(
+    "span",
+    { class: `ura-flag ${flag.kind}`, title: n == null ? text : `${text} ${n}` },
+    icon(flag.kind),
+    n == null ? null : h("span", { text: String(n) })
+  );
+}
+
+/** Blockers and questions of the tasks the search left, counted by entry. */
+function uraFlagCounts(tasks) {
+  return URAMASHU_FLAGS.map((flag) => tasks.reduce((sum, row) => sum + row[flag.field].length, 0));
 }
 
 /** The view's tasks that match the search, grouped by project, the most recently changed first. */
@@ -90,7 +102,7 @@ function uraGroups() {
   }
   const groups = [...byProject].map(([id, tasks]) => {
     tasks.sort((a, b) => instant(b.updated_at) - instant(a.updated_at));
-    return { id, name: tasks[0].project, tasks };
+    return { id, name: tasks[0].project, tasks, counts: uraFlagCounts(tasks) };
   });
   return groups.sort((a, b) => instant(b.tasks[0].updated_at) - instant(a.tasks[0].updated_at));
 }
@@ -135,7 +147,7 @@ function uraScale(days, todayKey) {
   return h(
     "div",
     { class: "ura-scale", "aria-hidden": "true" },
-    h("span", { class: "ura-scale-gap" }),
+    h("div", { class: "ura-scale-label" }, h("span", { text: t("work.project") }), h("span", { text: t("uramashu.count") })),
     h(
       "div",
       { class: "ura-days" },
@@ -148,7 +160,7 @@ function uraScale(days, todayKey) {
   );
 }
 
-function uraCells(group, days, keys, todayKey) {
+function uraCells(group, days, keys) {
   const byCell = new Map();
   for (const row of group.tasks) {
     const key = uraCellOf(row, keys);
@@ -160,14 +172,16 @@ function uraCells(group, days, keys, todayKey) {
     { class: "ura-cells" },
     [URAMASHU_BEFORE, ...days.map(uraDayKey)].map((key) => {
       const here = byCell.get(key) || [];
-      const kind = `ura-cell${key === URAMASHU_BEFORE ? " before" : ""}${key === todayKey ? " today" : ""}`;
-      if (!here.length) return h("span", { class: kind });
+      if (!here.length) return h("span", { class: "ura-cell" });
+      // One phase tints the cell with its colour; a mix of phases stays neutral.
+      const phases = new Set(here.map(uraPhase));
+      const tint = phases.size === 1 ? ` tint-${[...phases][0]}` : "";
       const label = t("uramashu.cell", { project: group.name, day: key === URAMASHU_BEFORE ? t("uramashu.before") : key, n: here.length });
       return h(
         "button",
         {
           type: "button",
-          class: `${kind} on`,
+          class: `ura-cell on${tint}`,
           title: [label, ...here.map((row) => row.name)].join("\n"),
           "data-day": key,
           "aria-label": label,
@@ -180,30 +194,36 @@ function uraCells(group, days, keys, todayKey) {
   );
 }
 
-function uraMarks(group) {
-  const blockers = group.tasks.reduce((sum, row) => sum + row.blockers.length, 0);
-  const questions = group.tasks.reduce((sum, row) => sum + row.questions.length, 0);
-  return [
-    blockers ? h("span", { class: "ura-mark blocker", text: `!${blockers}`, title: `${t("work.blockers")} ${blockers}` }) : null,
-    questions ? h("span", { class: "ura-mark", text: `?${questions}`, title: `${t("work.open_questions")} ${questions}` }) : null,
-    h("span", { class: "ura-count", text: String(group.tasks.length), title: t("uramashu.tasks", { n: group.tasks.length }) }),
-  ];
+/** Each flag keeps its place when it is zero, so the places line up down the list. */
+function uraMarks(counts) {
+  return h(
+    "span",
+    { class: "ura-flags" },
+    URAMASHU_FLAGS.map((flag, index) => h("span", { class: "ura-slot" }, counts[index] ? uraFlag(flag, counts[index]) : null))
+  );
 }
 
 /** The phases the view shows, each with its mark: the dots carry no words of their own. */
 function uraLegend(groups) {
   const shown = new Set(groups.flatMap((group) => group.tasks.map(uraPhase)));
   const phases = [...URAMASHU_PHASES, "none"].filter((phase) => shown.has(phase));
-  if (!phases.length) return null;
+  const flags = URAMASHU_FLAGS.filter((_, index) => groups.some((group) => group.counts[index]));
+  if (!phases.length && !flags.length) return null;
   return h(
     "div",
-    { class: "ura-legend", title: t("uramashu.dot_hint") },
-    phases.map((phase) => h("span", null, uraDot(phase), named("work.phase", phase)))
+    { class: "ura-legend" },
+    flags.map((flag) => h("span", null, uraFlag(flag), t(flag.label))),
+    phases.map((phase) => h("span", { title: t("uramashu.dot_hint") }, uraDot(phase), named("work.phase", phase)))
   );
 }
 
-function uraRow(group, days, keys, todayKey) {
+function uraRow(group, days, keys) {
   const open = group.id === ura.selected;
+  const { counts } = group;
+  const spoken = [group.name, t("uramashu.tasks", { n: group.tasks.length })];
+  URAMASHU_FLAGS.forEach((flag, index) => {
+    if (counts[index]) spoken.push(`${t(flag.label)} ${counts[index]}`);
+  });
   return h(
     "li",
     { class: `item ura-row${open ? " open" : ""}`, "data-id": group.id },
@@ -212,12 +232,19 @@ function uraRow(group, days, keys, todayKey) {
       { class: "ura-line" },
       h(
         "button",
-        { type: "button", class: "ura-head", title: group.name, "aria-expanded": String(open), on: { click: () => toggleUramashu(group.id) } },
-        h("span", { class: `ura-badge ${uraHue(group.id)}`, "aria-hidden": "true", text: ([...String(group.name || "?")][0] || "?").toUpperCase() }),
+        {
+          type: "button",
+          class: "ura-head",
+          title: group.name,
+          "aria-label": spoken.join(language === "ja" ? "、" : ", "),
+          "aria-expanded": String(open),
+          on: { click: () => toggleUramashu(group.id) },
+        },
         h("span", { class: "ura-name", text: group.name }),
-        uraMarks(group)
+        h("span", { class: "ura-count", text: String(group.tasks.length), title: t("uramashu.tasks", { n: group.tasks.length }) }),
+        uraMarks(counts)
       ),
-      uraCells(group, days, keys, todayKey)
+      uraCells(group, days, keys)
     ),
     open ? uraDetail(group, keys) : null
   );
@@ -236,8 +263,11 @@ function renderUramashu() {
   }
   const nodes = [];
   if (groups.length) {
+    // Reserve the same space in every row, including when a count gains a digit.
+    const largest = groups.reduce((max, group) => Math.max(max, ...group.counts), 0);
+    uraList.list.style.setProperty("--ura-digits", `${Math.max(2, String(largest).length)}ch`);
     nodes.push(uraScale(days, todayKey));
-    nodes.push(h("ul", { class: "list" }, groups.map((group) => uraRow(group, days, keys, todayKey))));
+    nodes.push(h("ul", { class: "list" }, groups.map((group) => uraRow(group, days, keys))));
     nodes.push(uraLegend(groups));
   } else {
     nodes.push(h("p", { class: "list-empty", text: ura.rows.length ? t("uramashu.empty_view") : t("uramashu.empty") }));
@@ -258,8 +288,10 @@ function uraTask(row) {
     [t("work.status"), row.status],
     [t("work.next_actions"), row.next],
     [t("work.goal"), row.goal],
-    [t("work.blockers"), row.blockers.join("\n")],
-    [t("work.open_questions"), row.questions.join("\n")],
+    ...URAMASHU_FLAGS.map((flag) => {
+      const value = row[flag.field].join("\n");
+      return value ? h("div", { class: `note ura-note ${flag.kind}` }, h("b", null, icon(flag.kind), t(flag.label)), value) : null;
+    }),
   ];
 }
 

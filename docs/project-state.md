@@ -415,7 +415,7 @@ The dashboard has four areas (Attention, Memories, Work, Settings & health) and 
 
 Pressing `c` in Work opens the same close decision screen scoped to the selected Task. The dedicated close list, Work, and CLI `task close <id> --outcome ...` keep explicit outcomes and proposal acceptance as separate actions. Proposal acceptance re-verifies the displayed proposal and state inside a transaction. Stale confirmation runs only when accepting a proposal, and pressing Ctrl+C while entering a reason aborts without changes.
 
-**Uramashu (裏摩周)** is an optional tool for viewing open Tasks by Project and last updated date. Each dot marks a Task's last update. Selecting a Project icon shows all open Tasks for that Project, and selecting a date cell opens the Tasks updated on that day.
+**Uramashu (裏摩周)** is an optional tool for viewing open Tasks by Project and last updated date. Each dot marks a Task's last update. Select a Project to see its open Tasks, or a date cell to see only those last updated on that day.
 
 Its source lives in the same repository, while the runnable archive is excluded from the core wheel, desktop app, and auto-updater and distributed separately as `uramashu.pyz` on GitHub Releases.
 
@@ -425,9 +425,9 @@ Through either path, Mashu compares `__main__.py` inside the archive (up to 256 
 
 While installed and matching the checkout, Uramashu appears in the left navigation between Work and Settings. Installing and uninstalling take effect without restarting. Startup checks do not connect to the database, and unsupported backends omit it from navigation. When an update causes a version mismatch, reinstall from Settings.
 
-In the desktop app, Uramashu fills the area to the right of navigation. Active and Paused toggles plus search filter the visible Tasks. To the right of each Project sit an Older column and cells for the last 15 days, with dot color and shape indicating `phase`. When window width is 860 px or narrower, cells wrap below the Project name.
+In the desktop app, Uramashu fills the area to the right of navigation. Active and Paused toggles plus search filter the visible Tasks. To the right of each Project sit an Older column and cells for the last 15 days, with dot color and shape indicating `phase`. Each Project shows the total number of blockers (red stop sign) and open questions (ochre speech bubble) for the Tasks that match the current filters. Zero counts are left blank. When window width is 860 px or narrower, cells wrap below the Project name.
 
-All rows start collapsed. Selecting a Project name or icon expands all open Tasks for that Project, and selecting a cell expands only the matching Tasks directly below that row, sorted by last updated descending. Opening another row closes the previous one. Selecting the same target again or pressing Esc collapses details. Open in Work jumps straight to that Task.
+All rows start collapsed. Selecting a Project name expands all open Tasks for that Project, and selecting a cell expands only the matching Tasks directly below that row, sorted by last updated descending. Opening another row closes the previous one. Selecting the same target again or pressing Esc collapses details. Open in Work jumps straight to that Task.
 
 `uramashu.tasks` reads `tasks.task_list(cur, activity="open")` and formats results with the installed `_task` helper. On every call, it re-verifies the saved code against the checkout and executes only the verified bytes. Task data is never written to disk.
 
