@@ -538,6 +538,7 @@ const STRINGS = {
     "startup.disabled": "ログイン時に起動しないようにしました。",
 
     // Uramashu
+    "uramashu.count": "件数",
     "uramashu.before": "以前",
     "uramashu.before_title": "直近 15 日より前",
     "uramashu.tasks": (v) => `${v.n} 件`,
@@ -1197,6 +1198,7 @@ const STRINGS = {
     "startup.disabled": "Mashu will no longer start at login.",
 
     // Uramashu
+    "uramashu.count": "Tasks",
     "uramashu.before": "Older",
     "uramashu.before_title": "Before the last 15 days",
     "uramashu.tasks": (v) => `${v.n} ${v.n === 1 ? "task" : "tasks"}`,
