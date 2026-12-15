@@ -327,6 +327,7 @@ def _task_detail(row: dict[str, Any]) -> str:
         ("Goal", "goal"),
         ("Approach", "approach"),
         ("Status", "status_text"),
+        *((("Phase", "phase"),) if task["status"] != "closed" else ()),
         ("Open questions", "open_questions"),
         ("Blockers", "blockers"),
         ("Next actions", "next_actions"),
@@ -523,6 +524,9 @@ def _edit_task(dsn: str | None, row: dict[str, Any]) -> str:
     status = _replacement("status", state.get("status_text"))
     if isinstance(status, screen.Cancelled):
         return screen.warning("  ! task edit cancelled")
+    phase = _replacement(f"phase ({', '.join(tasks.PHASES)})", state.get("phase"))
+    if isinstance(phase, screen.Cancelled):
+        return screen.warning("  ! task edit cancelled")
     open_questions = _replacement_list("open questions", list(state.get("open_questions") or []))
     if isinstance(open_questions, screen.Cancelled):
         return screen.warning("  ! task edit cancelled")
@@ -543,6 +547,7 @@ def _edit_task(dsn: str | None, row: dict[str, Any]) -> str:
             goal=goal,
             approach=approach,
             status_text=status,
+            phase=phase,
             open_questions=open_questions,
             blockers=blockers,
             next_actions=next_actions,

@@ -189,13 +189,23 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
+
+      # Uramashu is fetched only by those who want it, so it rides the release as its own file
+      # and stays out of the wheel, the app bundle, and the updaters.
+      - name: Build Uramashu
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          python3 -m zipapp uramashu -o "$RUNNER_TEMP/release/uramashu.pyz"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/release/uramashu.pyz"
+
       # tools/update.sh and update.ps1 check what they download against this list.
       - name: List the checksums
         run: |
-          dir="$(mktemp -d)"
+          dir="$RUNNER_TEMP/release"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
             --pattern 'Mashu_aarch64.app.tar.gz' --pattern 'Mashu_*_x64-setup.exe'
-          (cd "$dir" && sha256sum Mashu_aarch64.app.tar.gz Mashu_*_x64-setup.exe > SHA256SUMS)
+          (cd "$dir" && sha256sum Mashu_aarch64.app.tar.gz Mashu_*_x64-setup.exe uramashu.pyz > SHA256SUMS)
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$dir/SHA256SUMS"
 
       # A prerelease never becomes Latest, so the app's updater, whose latest.json comes from the

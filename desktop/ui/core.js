@@ -1392,6 +1392,7 @@ function taskCardTokens(name, state, rulingsCount = 0) {
   const parts = [name];
   if (state.goal && state.goal.trim()) parts.push(`goal: ${state.goal.trim()}`);
   if (state.status_text && state.status_text.trim()) parts.push(`status: ${state.status_text.trim()}`);
+  if (state.phase && state.phase.trim()) parts.push(`phase: ${state.phase.trim()}`);
   const details = [];
   if (state.approach && state.approach.trim()) details.push("approach");
   for (const [key, s, p] of [
@@ -1412,6 +1413,7 @@ function taskDetailTokens(name, state) {
     ["goal", "goal"],
     ["approach", "approach"],
     ["status_text", "status"],
+    ["phase", "phase"],
   ]) {
     if (state[key] && state[key].trim()) parts.push(`${label}: ${state[key].trim()}`);
   }

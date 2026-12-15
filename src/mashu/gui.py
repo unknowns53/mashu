@@ -500,11 +500,13 @@ def _task_list(cur: psycopg.Cursor, query: dict[str, str]) -> str:
     return form + count + _table(headings, rows, empty="no tasks match")
 
 
-def _state_fields(state: dict[str, Any]) -> list[tuple[str, str]]:
+def _state_fields(state: dict[str, Any], *, phase: bool = False) -> list[tuple[str, str]]:
+    """The state's fields; `phase` adds the phase line where one is set and the task is open."""
     return [
         ("goal", _e(state["goal"])),
         ("approach", _e(state["approach"])),
         ("status", _e(state["status_text"])),
+        *((("phase", _e(state["phase"])),) if phase and state.get("phase") else ()),
         *((field.replace("_", " "), _items(state[field] or [])) for field in tasks.LIST_FIELDS),
     ]
 
@@ -546,7 +548,7 @@ def _task_detail(cur: psycopg.Cursor, task_id: UUID) -> tuple[str, str]:
         )
     current = _fields(
         [
-            *_state_fields(state),
+            *_state_fields(state, phase=row["activity"] != "closed"),
             ("updated", f"{_e(state['updated_at'])}  {_e(state['updated_by'])}"),
         ]
     )

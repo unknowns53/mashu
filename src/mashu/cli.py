@@ -1523,6 +1523,8 @@ def cmd_task_show(args: argparse.Namespace) -> int:
         _field("status", closed)
     else:
         _field("status", f"open  {row['activity']}  (lease to {_date(task['active_until'])})")
+        if state.get("phase"):
+            _field("phase", state["phase"])
     _field("created", f"{_date(task['created_at'])}  {task['created_by']}")
     print(f"{row['heading']}  {state['updated_by']}")
     _print_state_fields(state)

@@ -181,7 +181,10 @@ def _state_contract(limits: dict[str, int]) -> str:
         f"Char limits: {texts}; {', '.join(tasks.LIST_FIELDS)} at most "
         f"{tasks.LIST_MAX_ITEMS} items of {tasks.LIST_MAX_CHARS} each. Budgets in estimated "
         f"tokens: card {limits['task_card_capacity']}, full state "
-        f"{limits['task_detail_capacity']}."
+        f"{limits['task_detail_capacity']}. Optional `phase` ({', '.join(tasks.PHASES)}) "
+        "names the stage the work is in as you leave it, apart from closing and blockers; "
+        "add it to a write you already make, omit it when unsure, and never write only to "
+        "change it. Keep `status_text` short and concrete."
     )
 
 
@@ -290,14 +293,17 @@ def _plain(value: Any) -> Any:
 def _task_card_view(row: dict[str, Any]) -> dict[str, Any]:
     """A task row with its state cut to what the bootstrap card carries.
 
-    task_get is the one full-state read, so every other task answer stays card-sized.
+    task_get is the one full-state read, so every other task answer stays card-sized. A phase
+    rides only while it is set and the task is open, so a card without one keeps its keys.
     """
     state = row["state"]
+    shown_phase = state.get("phase") if row.get("activity") != "closed" else None
     return {
         **{key: value for key, value in row.items() if key != "state"},
         "state": {
             "goal": state["goal"],
             "status_text": state["status_text"],
+            **({"phase": shown_phase} if shown_phase else {}),
             "details": {
                 "approach": bool(state["approach"]),
                 **{field: len(state[field] or []) for field in tasks.LIST_FIELDS},
@@ -1047,6 +1053,7 @@ def build_server(*, http: bool = False, **options: Any) -> Any:
         goal: str | None = None,
         approach: str | None = None,
         status_text: str | None = None,
+        phase: str | None = None,
         open_questions: list[str] | None = None,
         blockers: list[str] | None = None,
         next_actions: list[str] | None = None,
@@ -1070,6 +1077,7 @@ def build_server(*, http: bool = False, **options: Any) -> Any:
                     goal=goal,
                     approach=approach,
                     status_text=status_text,
+                    phase=phase,
                     open_questions=open_questions,
                     blockers=blockers,
                     next_actions=next_actions,
@@ -1192,6 +1200,7 @@ def build_server(*, http: bool = False, **options: Any) -> Any:
         goal: str | None = None,
         approach: str | None = None,
         status_text: str | None = None,
+        phase: str | None = None,
         open_questions: list[str] | None = None,
         blockers: list[str] | None = None,
         next_actions: list[str] | None = None,
@@ -1217,6 +1226,7 @@ def build_server(*, http: bool = False, **options: Any) -> Any:
                     goal=goal,
                     approach=approach,
                     status_text=status_text,
+                    phase=phase,
                     open_questions=open_questions,
                     blockers=blockers,
                     next_actions=next_actions,

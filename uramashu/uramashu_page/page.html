@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Uramashu</title>
+<style>
+:root {
+  --bg: #f4f8f9;
+  --surface: #ffffff;
+  --ink: #12313d;
+  --muted: #5b7680;
+  --line: #d7e3e6;
+  --accent: #0d5c75;
+  --accent-soft: #e1eff2;
+  --today: #cfe7ec;
+  --focus: #1a8aa6;
+  --p-planned: #9fb3ba;
+  --p-working: #148a8a;
+  --p-verifying: #2c66b8;
+  --p-waiting: #c48a2c;
+  --p-blocked: #c0504d;
+  --p-none: #6f8a93;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1c24;
+    --surface: #10262f;
+    --ink: #dcebef;
+    --muted: #8aa6af;
+    --line: #20404b;
+    --accent: #6cc4d6;
+    --accent-soft: #163742;
+    --today: #1b4552;
+    --focus: #6cc4d6;
+    --p-planned: #6d8790;
+    --p-working: #3fbcb3;
+    --p-verifying: #6c9ee8;
+    --p-waiting: #dcae5c;
+    --p-blocked: #e2817c;
+    --p-none: #8aa6af;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.6 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Segoe UI", sans-serif;
+}
+main { max-width: 1180px; margin: 0 auto; padding: 32px 16px 64px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 20px; }
+h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent); }
+.sub { color: var(--muted); font-size: 13px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.tab {
+  appearance: none; border: 0; background: none; color: var(--muted); font: inherit;
+  padding: 8px 14px; border-bottom: 2px solid transparent; cursor: pointer;
+}
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+details.help { color: var(--muted); font-size: 13px; margin: 8px 0 16px; }
+details.help summary { cursor: pointer; width: fit-content; }
+details.help p { margin: 6px 0; max-width: 60em; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.board { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.row { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.row.head { border-top: 0; padding-top: 10px; padding-bottom: 6px; color: var(--muted); font-size: 12px; }
+.info { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.icon {
+  flex: none; width: 36px; height: 36px; border-radius: 10px; border: 0; cursor: pointer;
+  color: #fff; font-family: inherit; font-weight: 600; font-size: 16px; line-height: 36px;
+  text-align: center; padding: 0;
+}
+.names { min-width: 0; }
+.project { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.latest { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-line { display: flex; align-items: baseline; gap: 8px; }
+.count { font: 600 12px system-ui; white-space: nowrap; color: var(--accent); }
+.count.blocker { color: var(--p-blocked); }
+.cell.on:hover { box-shadow: inset 0 0 0 1px var(--focus); }
+.icon:hover { outline: 2px solid var(--focus); outline-offset: 2px; }
+.row:has(.panel) { background: var(--accent-soft); }
+.row:has(.panel) .cell.on, .row:has(.panel) .card { background: var(--surface); }
+.cells-wrap { min-width: 0; }
+.cells { display: grid; grid-template-columns: 44px repeat(15, minmax(24px, 1fr)); gap: 3px; min-width: 0; }
+.day { text-align: center; line-height: 1.25; }
+.day small { display: block; font-size: 10px; }
+.day.today { color: var(--accent); font-weight: 600; }
+.cell {
+  appearance: none; height: 30px; border: 0; border-radius: 6px; background: transparent; padding: 0;
+  display: flex; align-items: center; justify-content: center; gap: 2px; flex-wrap: wrap; color: var(--muted);
+  font-size: 10px;
+}
+.cell.today { background: var(--today); }
+.cell.on { background: var(--accent-soft); cursor: pointer; }
+.cell.on.today { background: var(--today); }
+.cell[aria-expanded="true"], .icon[aria-expanded="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cell.before { border-right: 1px dashed var(--line); border-radius: 6px 0 0 6px; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--p-none); }
+.dot.planned { background: transparent; border: 1.5px solid var(--p-planned); }
+.dot.working { background: var(--p-working); }
+.dot.verifying { background: var(--p-verifying); border-radius: 1px; transform: rotate(45deg); }
+.dot.waiting_user { background: var(--p-waiting); }
+.dot.waiting_external { border: 2px solid var(--p-waiting); background: transparent; }
+.dot.blocked { background: var(--p-blocked); border-radius: 1px; }
+.panel { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; padding-top: 4px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--bg); min-width: 0; }
+.card h3 { margin: 0 0 4px; font-size: 15px; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); margin-bottom: 8px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 5px; }
+.card p { margin: 4px 0; overflow-wrap: anywhere; }
+.label { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.card ul { margin: 2px 0; padding-left: 1.2em; }
+.card li { overflow-wrap: anywhere; }
+.cmd { display: flex; gap: 6px; align-items: center; margin-top: 10px; }
+.cmd code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; user-select: all; overflow-wrap: anywhere; }
+.cmd button { appearance: none; font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+.empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+@media (max-width: 860px) {
+  main { padding-top: 20px; }
+  .row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .row.head .info { display: none; }
+  .cells { min-width: 0; grid-template-columns: 30px repeat(15, minmax(0, 1fr)); gap: 2px; }
+  .day small { display: none; }
+  .cell { height: 30px; }
+}
+@media (max-width: 490px) {
+  .row { padding-inline: 8px; }
+  .cell .dot { width: 6px; height: 6px; }
+  .day { font-size: 10px; }
+  .cell { align-content: center; font-size: 9px; }
+  .cmd { flex-wrap: wrap; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Uramashu</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="legend sub" id="legend"></div>
+  <details class="help">
+    <summary id="help-title"></summary>
+    <p id="help-body"></p>
+  </details>
+  <div id="view"></div>
+</main>
+<script type="application/json" id="data">/*URAMASHU_DATA*/null</script>
+<script>
+"use strict";
+(() => {
+  const ja = (navigator.language || "").toLowerCase().startsWith("ja");
+  document.documentElement.lang = ja ? "ja" : "en";
+  const T = ja
+    ? {
+        tasks: (n) => `未完了のタスク ${n} 件`, made: "作成", active: "進行中", dormant: "休止",
+        helpTitle: "見かた",
+        helpBody: "点は各タスクの最終更新日に一つずつ置いています。毎日の作業記録ではありません。左端の「以前」は直近 15 日より前に更新されたタスクです。アイコンでプロジェクトの一覧を、日付のセルでその日の分を開けます。「!」は障害、「?」は未解決の件数です。",
+        lastUpdated: "最終更新日", before: "以前", empty: "未完了のタスクはありません。", emptyTab: "このタブにタスクはありません。",
+        blockers: "障害", questions: "未解決", updated: "更新", status: "現状",
+        next: "次の作業", goal: "目標", copy: "コピー", copied: "コピーしました", count: (n) => `${n} 件`,
+        all: "すべてのタスク", weekdays: ["日", "月", "火", "水", "木", "金", "土"],
+        phase: { planned: "着手前", working: "作業中", verifying: "検証中", waiting_user: "ユーザー待ち", waiting_external: "外部待ち", blocked: "停止中", none: "未指定" },
+      }
+    : {
+        tasks: (n) => `${n} open task${n === 1 ? "" : "s"}`, made: "Built", active: "Active", dormant: "Paused",
+        helpTitle: "How to read this",
+        helpBody: "Each dot sits on the day a task was last updated. It is not a daily activity log. The leftmost column, Earlier, holds tasks last updated before the last 15 days. Press an icon to open that project’s tasks in this tab, or a cell to open the tasks last updated that day. ! counts blockers and ? counts open questions.",
+        lastUpdated: "Last updated", before: "Earlier", empty: "No open tasks.", emptyTab: "No tasks in this tab.",
+        blockers: "Blockers", questions: "Open questions", updated: "Updated", status: "Status",
+        next: "Next", goal: "Goal", copy: "Copy", copied: "Copied", count: (n) => `${n} task${n === 1 ? "" : "s"}`,
+        all: "All tasks", weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+        phase: { planned: "Not started", working: "Working", verifying: "Verifying", waiting_user: "Waiting on user", waiting_external: "Waiting on others", blocked: "Blocked", none: "Unset" },
+      };
+  const PALETTE = ["#0d5c75", "#1f7a6d", "#3b5ba5", "#6a4c93", "#8c5a2b", "#2f6f8f", "#4d7c3a", "#9a4a5f"];
+  const DAYS = 15;
+
+  const data = JSON.parse(document.getElementById("data").textContent) || { tasks: [] };
+  const tasks = (data.tasks || []).map((t) => ({ ...t, at: new Date(t.updated_at) }));
+
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  // Local calendar day; toISOString would file evening work under the next UTC day.
+  const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const phaseKey = (p) => (p && T.phase[p] ? p : "none");
+  const stamp = (d) => `${dayKey(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const hue = (id) => {
+    let h = 2166136261;
+    for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    return PALETTE[(h >>> 0) % PALETTE.length];
+  };
+
+  const now = new Date(data.generated_at);
+  const days = [];
+  for (let i = DAYS - 1; i >= 0; i--) days.push(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
+  const dayKeys = new Set(days.map(dayKey));
+  const todayKey = dayKey(now);
+  const cellOf = (t) => (dayKeys.has(dayKey(t.at)) ? dayKey(t.at) : "before");
+
+  const state = { tab: tasks.length && !tasks.some((t) => t.activity === "active") ? "dormant" : "active", open: null };
+
+  document.getElementById("sub").textContent =
+    `${T.tasks(tasks.length)} · ${T.made} ${data.generated_at ? stamp(new Date(data.generated_at)) : ""}`;
+  document.getElementById("help-title").textContent = T.helpTitle;
+  document.getElementById("help-body").textContent = T.helpBody;
+  const legend = document.getElementById("legend");
+  for (const key of [...new Set(tasks.map((t) => phaseKey(t.phase)))].sort()) {
+    const item = el("span");
+    item.append(el("span", `dot ${key}`), el("span", null, T.phase[key]));
+    legend.append(item);
+  }
+
+  function renderTabs() {
+    const tabs = document.getElementById("tabs");
+    tabs.replaceChildren();
+    for (const key of ["active", "dormant"]) {
+      const n = tasks.filter((t) => t.activity === key).length;
+      const tab = el("button", "tab", `${T[key]} (${n})`);
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(state.tab === key));
+      tab.addEventListener("click", () => {
+        state.tab = key;
+        state.open = null;
+        render();
+        tabs.querySelector('[aria-selected="true"]').focus();
+      });
+      tabs.append(tab);
+    }
+  }
+
+  function card(t) {
+    const box = el("article", "card");
+    box.append(el("h3", null, t.name));
+    const meta = el("div", "meta");
+    const chip = el("span", "chip");
+    chip.append(el("span", `dot ${phaseKey(t.phase)}`), el("span", null, T.phase[phaseKey(t.phase)]));
+    meta.append(chip, el("span", null, `${T.updated} ${stamp(t.at)}`));
+    box.append(meta);
+    const block = (label, value) => {
+      if (!value) return;
+      box.append(el("div", "label", label), el("p", null, value));
+    };
+    const list = (label, items) => {
+      if (!items.length) return;
+      box.append(el("div", "label", `${label} (${items.length})`));
+      const ul = el("ul");
+      for (const item of items) ul.append(el("li", null, item));
+      box.append(ul);
+    };
+    block(T.status, t.status);
+    block(T.next, t.next);
+    block(T.goal, t.goal);
+    list(T.blockers, t.blockers);
+    list(T.questions, t.questions);
+    const cmd = el("div", "cmd");
+    const text = `mashu task show ${t.id.slice(0, 8)}`;
+    const code = el("code", null, text);
+    const copy = el("button", null, T.copy);
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = T.copied;
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        copy.textContent = ja ? "選択中" : "Selected";
+      }
+    });
+    cmd.append(code, copy);
+    box.append(cmd);
+    return box;
+  }
+
+  function toggle(project, key) {
+    const same = state.open && state.open.project === project && state.open.key === key;
+    state.open = same ? null : { project, key };
+    render();
+    const target = document.querySelector(`[data-focus="${project}:${key}"]`);
+    if (target) target.focus();
+  }
+
+  function render() {
+    renderTabs();
+    const view = document.getElementById("view");
+    view.replaceChildren();
+    if (!tasks.length) {
+      view.append(el("div", "board empty", T.empty));
+      return;
+    }
+    const shown = tasks.filter((t) => t.activity === state.tab);
+    if (!shown.length) {
+      view.append(el("div", "board empty", T.emptyTab));
+      return;
+    }
+    const groups = new Map();
+    for (const t of shown) {
+      if (!groups.has(t.project_id)) groups.set(t.project_id, []);
+      groups.get(t.project_id).push(t);
+    }
+    for (const list of groups.values()) list.sort((a, b) => b.at - a.at);
+    const ordered = [...groups.entries()].sort((a, b) => b[1][0].at - a[1][0].at);
+
+    const board = el("div", "board");
+    const head = el("div", "row head");
+    head.append(el("div", "info", T.lastUpdated));
+    const headCells = el("div", "cells");
+    headCells.append(el("div", "day", T.before));
+    for (const d of days) {
+      const label = el("div", `day${dayKey(d) === todayKey ? " today" : ""}`, String(d.getDate()));
+      label.append(el("small", null, T.weekdays[d.getDay()]));
+      headCells.append(label);
+    }
+    const headWrap = el("div", "cells-wrap");
+    headWrap.append(headCells);
+    head.append(headWrap);
+    board.append(head);
+
+    for (const [projectId, list] of ordered) {
+      const row = el("div", "row");
+      const info = el("div", "info");
+      const icon = el("button", "icon", Array.from(list[0].project || "?")[0].toUpperCase());
+      icon.type = "button";
+      icon.style.background = hue(projectId);
+      icon.dataset.focus = `${projectId}:all`;
+      icon.setAttribute("aria-label", `${list[0].project}: ${T.all} (${T.count(list.length)})`);
+      icon.setAttribute("aria-expanded", String(!!state.open && state.open.project === projectId && state.open.key === "all"));
+      icon.addEventListener("click", () => toggle(projectId, "all"));
+      const names = el("div", "names");
+      const line = el("div", "project-line");
+      line.append(el("div", "project", list[0].project));
+      names.append(line);
+      const latest = list[0];
+      const phase = latest.phase ? `${T.phase[phaseKey(latest.phase)]} · ` : "";
+      names.append(el("div", "latest", phase + latest.name));
+      for (const [field, sign] of [["blockers", "!"], ["questions", "?"]]) {
+        const n = list.reduce((sum, t) => sum + t[field].length, 0);
+        if (!n) continue;
+        const count = el("span", sign === "!" ? "count blocker" : "count", `${sign} ${n}`);
+        count.title = `${T[field]} ${n}`;
+        count.setAttribute("aria-label", count.title);
+        line.append(count);
+      }
+      info.append(icon, names);
+
+      const byCell = new Map();
+      for (const t of list) {
+        const key = cellOf(t);
+        if (!byCell.has(key)) byCell.set(key, []);
+        byCell.get(key).push(t);
+      }
+      const cells = el("div", "cells");
+      for (const key of ["before", ...days.map(dayKey)]) {
+        const here = byCell.get(key) || [];
+        const cell = el(here.length ? "button" : "div", `cell${key === "before" ? " before" : ""}${key === todayKey ? " today" : ""}${here.length ? " on" : ""}`);
+        if (here.length) {
+          cell.type = "button";
+          cell.dataset.focus = `${projectId}:${key}`;
+          cell.setAttribute("aria-label", `${list[0].project} ${key === "before" ? T.before : key}: ${T.count(here.length)}`);
+          cell.title = here.map((t) => t.name).join("\n");
+          cell.setAttribute("aria-expanded", String(!!state.open && state.open.project === projectId && state.open.key === key));
+          for (const t of here.slice(0, 3)) cell.append(el("span", `dot ${phaseKey(t.phase)}`));
+          if (here.length > 3) cell.append(el("span", null, `+${here.length - 3}`));
+          cell.addEventListener("click", () => toggle(projectId, key));
+        }
+        cells.append(cell);
+      }
+      const wrap = el("div", "cells-wrap");
+      wrap.append(cells);
+      row.append(info, wrap);
+
+      if (state.open && state.open.project === projectId) {
+        const picked = state.open.key === "all" ? list : byCell.get(state.open.key) || [];
+        const panel = el("div", "panel");
+        for (const t of picked) panel.append(card(t));
+        row.append(panel);
+      }
+      board.append(row);
+    }
+    view.append(board);
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.open) {
+      const focus = `${state.open.project}:${state.open.key}`;
+      state.open = null;
+      render();
+      const target = document.querySelector(`[data-focus="${focus}"]`);
+      if (target) target.focus();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -181,7 +181,7 @@ def test_task_name_project_and_current_state_can_be_edited(dsn, monkeypatch):
     task_id = make_task(dsn, "old rail wording")
     with db.transaction(dsn) as cur:
         update_task(cur, task_id, **STATE)
-    fields = ("new rail wording", "", "ship the new rail", "-", "fitted for trial")
+    fields = ("new rail wording", "", "ship the new rail", "-", "fitted for trial", "verifying")
     lists = ("load certified? | paint complete?", "-", "run trial | publish report")
     keys(monkeypatch, "e", *fields, *lists, "q")
 
@@ -193,6 +193,7 @@ def test_task_name_project_and_current_state_can_be_edited(dsn, monkeypatch):
     assert row["state"]["goal"] == "ship the new rail"
     assert row["state"]["approach"] is None
     assert row["state"]["status_text"] == "fitted for trial"
+    assert row["state"]["phase"] == "verifying"
     assert row["state"]["open_questions"] == ["load certified?", "paint complete?"]
     assert row["state"]["blockers"] == []
     assert row["state"]["next_actions"] == ["run trial", "publish report"]

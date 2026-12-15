@@ -394,6 +394,7 @@ function taskDetail(row) {
           [t("work.goal"), state.goal],
           [t("work.approach"), state.approach],
           [t("work.status"), state.status_text],
+          ...(row.activity === "closed" ? [] : [[t("work.phase"), state.phase ? named("work.phase", state.phase) : null]]),
           [t("work.open_questions"), state.open_questions],
           [t("work.blockers"), state.blockers],
           [t("work.next_actions"), state.next_actions],
@@ -764,6 +765,11 @@ function closePanel(row) {
   );
 }
 
+// The empty choice keeps a task without a phase unchanged when its form is saved as shown.
+function phaseOptions(choices) {
+  return [["", t("work.phase.none")], ...(choices.phases || []).map((phase) => [phase, named("work.phase", phase)])];
+}
+
 function editTaskForm(target, row) {
   const { task, state } = row;
   target.replaceChildren();
@@ -789,6 +795,7 @@ function editTaskForm(target, row) {
             { name: "goal", label: t("work.goal"), kind: "area", rows: 1, value: state.goal, max: 80 },
             { name: "approach", label: t("work.approach"), kind: "area", rows: 4, value: state.approach, max: 500 },
             { name: "status_text", label: t("work.status"), kind: "area", rows: 2, value: state.status_text, max: 120 },
+            { name: "phase", label: t("work.phase"), kind: "select", options: phaseOptions(choices), value: state.phase || "" },
             { name: "open_questions", label: t("work.open_questions"), kind: "lines", value: state.open_questions, maxItems: 5, hint: t("work.list_hint") },
             { name: "blockers", label: t("work.blockers"), kind: "lines", value: state.blockers, maxItems: 5, hint: t("work.list_hint") },
             { name: "next_actions", label: t("work.next_actions"), kind: "lines", value: state.next_actions, maxItems: 5, hint: t("work.list_hint") },
@@ -827,6 +834,7 @@ function newTaskForm(target) {
               fields: [
                 { name: "approach", label: t("work.approach"), kind: "area", rows: 3, max: 500 },
                 { name: "status_text", label: t("work.status"), kind: "area", rows: 2, max: 120 },
+                { name: "phase", label: t("work.phase"), kind: "select", options: phaseOptions(choices), value: "" },
                 { name: "open_questions", label: t("work.open_questions"), kind: "lines", value: [], maxItems: 5, hint: t("work.list_hint") },
                 { name: "blockers", label: t("work.blockers"), kind: "lines", value: [], maxItems: 5, hint: t("work.list_hint") },
                 { name: "next_actions", label: t("work.next_actions"), kind: "lines", value: [], maxItems: 5, hint: t("work.list_hint") },

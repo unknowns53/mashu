@@ -45,3 +45,6 @@ data/
 
 # Database dumps (v1 archive and any later backups)
 backups/
+
+# A local build of uramashu/; releases build it in CI.
+/uramashu.pyz

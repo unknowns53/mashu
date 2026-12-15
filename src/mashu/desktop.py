@@ -210,6 +210,7 @@ def choices(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
         "projects": [row["name"] for row in project_rows if not row.get("archived_at")],
         "topics": topic_rows,
         "outcomes": list(tasks.OUTCOMES),
+        "phases": list(tasks.PHASES),
         "artifact_kinds": list(task_history.ARTIFACT_KINDS),
         "prevention_kinds": list(ledger.PREVENTION_KINDS),
         "temporary_max_days": config.TEMPORARY_MAX_DAYS,
@@ -560,6 +561,7 @@ def task_create(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
         goal=_optional(args, "goal"),
         approach=_optional(args, "approach"),
         status_text=_optional(args, "status_text"),
+        phase=_optional(args, "phase"),
         open_questions=_lines(args, "open_questions")
         if args.get("open_questions") is not None
         else None,
@@ -583,6 +585,8 @@ def task_update(cur: psycopg.Cursor, args: Args) -> dict[str, Any]:
         goal=args.get("goal") or "",
         approach=args.get("approach") or "",
         status_text=args.get("status_text") or "",
+        # A form that predates phase sends no key, which keeps the stored phase.
+        phase=(_optional(args, "phase") or "") if args.get("phase") is not None else None,
         open_questions=_lines(args, "open_questions"),
         blockers=_lines(args, "blockers"),
         next_actions=_lines(args, "next_actions"),

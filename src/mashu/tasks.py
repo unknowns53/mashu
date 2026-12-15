@@ -56,13 +56,19 @@ LIST_FIELDS = ("open_questions", "blockers", "next_actions")
 LIST_MAX_ITEMS = 5
 LIST_MAX_CHARS = 300
 
+#: The stage a task's work is in, which the person or agent writing the state names. It says
+#: nothing about the lifecycle, a close proposal, or blockers, and no write infers it.
+Phase = Literal["planned", "working", "verifying", "waiting_user", "waiting_external", "blocked"]
+PHASES: tuple[str, ...] = get_args(Phase)
+
 #: What each field is called wherever a state is delivered.
-EDITABLE_FIELDS = ("goal", "approach", "status_text", *LIST_FIELDS)
+EDITABLE_FIELDS = ("goal", "approach", "status_text", "phase", *LIST_FIELDS)
 
 STATE_LABELS = {
     "goal": "goal",
     "approach": "approach",
     "status_text": "status",
+    "phase": "phase",
     "open_questions": "open questions",
     "blockers": "blockers",
     "next_actions": "next actions",
@@ -78,6 +84,7 @@ _STATE_KEYS = (
     "goal",
     "approach",
     "status_text",
+    "phase",
     "open_questions",
     "blockers",
     "next_actions",
@@ -126,6 +133,11 @@ _NO_PROPOSAL_COLUMNS = """
 """
 
 
+# Joining with USING keeps one task_id. Reading the joined row lets a store waiting for
+# migration 0030 supply the same card without naming a column it does not have.
+_TASK_WITH_STATE = "(task JOIN task_state USING (task_id)) AS t"
+
+
 def _task_row(
     include_proposals: bool,
     include_rulings: bool = True,
@@ -141,14 +153,11 @@ def _task_row(
         rulings_count = _RULINGS_COUNT_WITHDRAWAL_ONLY
     return f"""
 SELECT t.*, p.name AS project_name, {_ACTIVITY} AS activity,
-       clock_timestamp() - ts.updated_at AS state_age,
-       ts.goal, ts.approach, ts.status_text, ts.open_questions, ts.blockers,
-       ts.next_actions, ts.updated_at, ts.updated_by,
+       clock_timestamp() - t.updated_at AS state_age,
        {rulings_count} AS rulings_count,
 {proposal_columns}
-FROM task t
+FROM {_TASK_WITH_STATE}
 JOIN project p ON p.project_id = t.project_id
-JOIN task_state ts ON ts.task_id = t.task_id
 {proposal_join}
 """
 
@@ -182,20 +191,23 @@ def _gate_report(verdict: redact.Verdict) -> dict[str, Any]:
 
 def limit_problems(
     state: dict[str, Any], previous_state: dict[str, Any] | None = None
-) -> list[OverLimit]:
-    """Every field of this state over its own ceiling.
+) -> list[str | OverLimit]:
+    """Every field of this state over its own ceiling, and a phase outside PHASES.
 
     A text carried forward unchanged was admitted under the ceiling of its day, so only a
     text this write sets is held to the current one.
     """
     carried = previous_state or {}
-    problems = []
+    problems: list[str | OverLimit] = []
     for field, limit in TEXT_LIMITS.items():
         value = state.get(field)
         if value and len(value) > limit and value != carried.get(field):
             problems.append(
                 OverLimit(field, limit, len(value), advice=CARD_FIELD_ADVICE.get(field))
             )
+    phase = state.get("phase")
+    if phase is not None and phase not in PHASES:
+        problems.append(f'phase must be one of {", ".join(PHASES)}, or "" to clear it')
     for field in LIST_FIELDS:
         items = state.get(field) or []
         if len(items) > LIST_MAX_ITEMS:
@@ -276,6 +288,7 @@ def _state_of(**fields: Any) -> dict[str, Any]:
         "goal": _clean(fields.get("goal")),
         "approach": _clean(fields.get("approach")),
         "status_text": _clean(fields.get("status_text")),
+        "phase": _clean(fields.get("phase")),
         "open_questions": _clean_list(fields.get("open_questions")),
         "blockers": _clean_list(fields.get("blockers")),
         "next_actions": _clean_list(fields.get("next_actions")),
@@ -287,7 +300,7 @@ def _state_of(**fields: Any) -> dict[str, Any]:
 def state_text(name: str, state: dict[str, Any]) -> str:
     """The full current state returned only when a task is explicitly fetched."""
     parts = [name]
-    for field in ("goal", "approach", "status_text"):
+    for field in ("goal", "approach", "status_text", "phase"):
         if state.get(field):
             parts.append(f"{STATE_LABELS[field]}: {state[field]}")
     for field in LIST_FIELDS:
@@ -306,7 +319,7 @@ def state_cost(name: str, state: dict[str, Any]) -> int:
 def _card_lines(name: str, state: dict[str, Any]) -> list[tuple[str, str]]:
     """The card's lines in the order shown, each under the component it comes from."""
     parts = [("name", name)]
-    for field in ("goal", "status_text"):
+    for field in ("goal", "status_text", "phase"):
         if state.get(field):
             parts.append((field, f"{STATE_LABELS[field]}: {state[field]}"))
     available: list[str] = []
@@ -343,7 +356,8 @@ def card_breakdown(name: str, state: dict[str, Any]) -> dict[str, int]:
     The estimate rounds up over the whole text, so each line is charged what adding it
     (with its separator) adds to the running estimate rather than its own estimate.
     """
-    breakdown = {"name": 0, "goal": 0, "status_text": 0, "details": 0, "overhead": ROW_OVERHEAD}
+    components = ("name", "goal", "status_text", *(("phase",) if state.get("phase") else ()))
+    breakdown = {**dict.fromkeys(components, 0), "details": 0, "overhead": ROW_OVERHEAD}
     lines: list[str] = []
     before = 0
     for component, line in _card_lines(name, state):
@@ -400,6 +414,7 @@ def _proposal(row: dict[str, Any]) -> dict[str, Any] | None:
 def _split(row: dict[str, Any]) -> dict[str, Any]:
     """One joined row as task, state, and the things derived from both."""
     extra = set(_STATE_KEYS) | set(_PROPOSAL_KEYS) | {"activity", "state_age", "score"}
+    row.setdefault("phase", None)
     state = {key: row[key] for key in _STATE_KEYS}
     result = {
         "task": {key: value for key, value in row.items() if key not in extra},
@@ -468,18 +483,15 @@ def task_list(
 _CANDIDATES = f"""
 SELECT * FROM (
     SELECT t.*, p.name AS project_name, {_ACTIVITY} AS activity,
-           clock_timestamp() - ts.updated_at AS state_age,
-           ts.goal, ts.approach, ts.status_text, ts.open_questions, ts.blockers,
-           ts.next_actions, ts.updated_at, ts.updated_by,
-       {_RULINGS_COUNT} AS rulings_count,
+           clock_timestamp() - t.updated_at AS state_age,
+           {_RULINGS_COUNT} AS rulings_count,
            greatest(
                similarity(t.name, %(name)s),
-               CASE WHEN %(goal)s = '' OR coalesce(ts.goal, '') = '' THEN 0
-                    ELSE similarity(ts.goal, %(goal)s) END
+               CASE WHEN %(goal)s = '' OR coalesce(t.goal, '') = '' THEN 0
+                    ELSE similarity(t.goal, %(goal)s) END
            ) AS score
-    FROM task t
+    FROM {_TASK_WITH_STATE}
     JOIN project p ON p.project_id = t.project_id
-    JOIN task_state ts ON ts.task_id = t.task_id
     WHERE t.project_id = %(project)s AND t.status = 'open'
 ) c
 WHERE c.score >= %(floor)s
@@ -514,6 +526,7 @@ def task_create(
     goal: str | None = None,
     approach: str | None = None,
     status_text: str | None = None,
+    phase: str | None = None,
     open_questions: list[str] | None = None,
     blockers: list[str] | None = None,
     next_actions: list[str] | None = None,
@@ -528,6 +541,7 @@ def task_create(
         goal=goal,
         approach=approach,
         status_text=status_text,
+        phase=phase,
         open_questions=open_questions,
         blockers=blockers,
         next_actions=next_actions,
@@ -563,9 +577,9 @@ def task_create(
     task_id = cur.fetchone()["task_id"]
     cur.execute(
         """
-        INSERT INTO task_state (task_id, goal, approach, status_text,
+        INSERT INTO task_state (task_id, goal, approach, status_text, phase,
                                 open_questions, blockers, next_actions, updated_by)
-        VALUES (%(task)s, %(goal)s, %(approach)s, %(status_text)s,
+        VALUES (%(task)s, %(goal)s, %(approach)s, %(status_text)s, %(phase)s,
                 %(open_questions)s, %(blockers)s, %(next_actions)s, %(actor)s)
         """,
         {"task": task_id, "actor": actor, **state},
@@ -611,24 +625,21 @@ _HAS_TERMS = (
 _SEARCH = f"""
 SELECT * FROM (
     SELECT t.*, p.name AS project_name, {_ACTIVITY} AS activity,
-           clock_timestamp() - ts.updated_at AS state_age,
-           ts.goal, ts.approach, ts.status_text, ts.open_questions, ts.blockers,
-           ts.next_actions, ts.updated_at, ts.updated_by,
-       {_RULINGS_COUNT} AS rulings_count,
+           clock_timestamp() - t.updated_at AS state_age,
+           {_RULINGS_COUNT} AS rulings_count,
            greatest(
                similarity(t.name, %(query)s),
-               similarity(coalesce(ts.goal, ''), %(query)s),
-               similarity(coalesce(ts.status_text, ''), %(query)s),
+               similarity(coalesce(t.goal, ''), %(query)s),
+               similarity(coalesce(t.status_text, ''), %(query)s),
                CASE WHEN {
     _HAS_TERMS.format(
-        text="t.name || ' ' || coalesce(ts.goal, '') || ' ' || coalesce(ts.status_text, '')"
+        text="t.name || ' ' || coalesce(t.goal, '') || ' ' || coalesce(t.status_text, '')"
     )
 }
                     THEN 1 ELSE 0 END
            ) AS score
-    FROM task t
+    FROM {_TASK_WITH_STATE}
     JOIN project p ON p.project_id = t.project_id
-    JOIN task_state ts ON ts.task_id = t.task_id
     WHERE (%(project)s::uuid IS NULL OR t.project_id = %(project)s::uuid)
       AND (%(closed)s OR t.status = 'open')
 ) c
@@ -721,8 +732,7 @@ def ruling_search(
 # the budget (5.3, 8)
 
 _ACTIVE_STATES = f"""
-SELECT t.task_id, t.name, t.last_activity_at, p.project_id, ts.goal, ts.approach, ts.status_text,
-       ts.open_questions, ts.blockers, ts.next_actions, {_RULINGS_COUNT} AS rulings_count
+SELECT ts.*, t.name, t.last_activity_at, p.project_id, {_RULINGS_COUNT} AS rulings_count
 FROM task t
 JOIN project p ON p.project_id = t.project_id
 JOIN task_state ts ON ts.task_id = t.task_id
@@ -851,6 +861,7 @@ def task_update(
     goal: str | None = None,
     approach: str | None = None,
     status_text: str | None = None,
+    phase: str | None = None,
     open_questions: list[str] | None = None,
     blockers: list[str] | None = None,
     next_actions: list[str] | None = None,
@@ -885,6 +896,7 @@ def task_update(
         goal=goal,
         approach=approach,
         status_text=status_text,
+        phase=phase,
         open_questions=open_questions,
         blockers=blockers,
         next_actions=next_actions,
@@ -943,7 +955,7 @@ def task_update(
         """
         UPDATE task_state
         SET goal = %(goal)s, approach = %(approach)s, status_text = %(status_text)s,
-            open_questions = %(open_questions)s, blockers = %(blockers)s,
+            phase = %(phase)s, open_questions = %(open_questions)s, blockers = %(blockers)s,
             next_actions = %(next_actions)s, updated_at = clock_timestamp(),
             updated_by = %(actor)s
         WHERE task_id = %(task)s

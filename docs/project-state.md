@@ -113,8 +113,10 @@ Task の「今」だけを持つ。履歴を書かない。状態が変われば
 置換はフィールドごとに行う。渡したフィールドは丸ごと置き換え、省いたフィールドは前の値を保ち、空文字か空リストを渡したフィールドは空になる。フィールドの中身へ継ぎ足すことはしない。goal と approach はめったに変わらないので、全フィールドの送信を求めると、status だけを書き換えるつもりの呼び出しが、エラーを出さずにこの二つを消してしまう。
 
 ```text
-goal / approach / status_text / open_questions / blockers / next_actions / updated_at / updated_by
+goal / approach / status_text / phase / open_questions / blockers / next_actions / updated_at / updated_by
 ```
+
+phase は作業がいまどの段階にあるかを `planned`・`working`・`verifying`・`waiting_user`・`waiting_external`・`blocked` の一語で示す。lifecycle（open / closed と active / dormant）、close proposal、blockers とは独立で、どの値からどの値へも変えられる。省けば前の値を保ち、空文字で未指定へ戻り、列挙外の値は拒否する。この列が無いときに書かれた state と、誰も指定していない state は NULL（未指定）であり、Mashu は推測で埋めない。Agent は書くことになっていた checkpoint に、離れる時点の phase を添える。分からなければ省き、phase を変えるためだけには書かない。close しても値は残すが、closed Task の表示には出さない。close で固定する checkpoint は phase を持たない。
 
 **hard limit は store が強制する。**「簡潔に書け」という指示は情報量制御にならないので、DB / service 層で拒否する。
 
@@ -131,13 +133,13 @@ full detail     800 estimated tokens / Task
 
 goal と status は Project の全セッションへ card として push されるので、他のフィールドより短く抑える。status を「何をしたか」の日誌にすると、コミットのハッシュ・パス・測定値が並び、一つの Project の Task card の予算を使い切る。status は Task がいまどこにいるかを一、二文で言うためのフィールドで、したことは git log、コミットやパスは Artifact Reference、残りの作業は next_actions が持つ。上限は書き込む値にだけ掛け、書き換えずに引き継がれた値には掛けない。上限を締める前に書かれた state を、別のフィールドの更新のたびに書き直させないためである。DB の CHECK 制約はそのため 0004 の広い上限のまま残す。
 
-上限の値は実測に合わせて変えてよい。bootstrap card は Task 名・goal・statusと、approach / open questions / blockers / next actions が存在することを示す件数だけから作る。full detail は全フィールドを含むが常時配信しない。長文が必要なら原典を Artifact Reference に置く。
+上限の値は実測に合わせて変えてよい。bootstrap card は Task 名・goal・status・phase（指定時のみ）と、approach / open questions / blockers / next actions が存在することを示す件数だけから作る。full detail は全フィールドを含むが常時配信しない。長文が必要なら原典を Artifact Reference に置く。
 
-**上限までの距離を書き手に返す。**上限は拒否されて初めて知るものにしない。`task_get` と MCP の `task_create` / `task_checkpoint` の成功応答は `card_tokens`・`card_limit`・`card_remaining`・`detail_tokens`・`detail_limit` を含む。card 上限を超えた書き込みは、`field`・`limit`・`actual`・`unit`・`over_by` と、card の token を Task 名・goal・status_text・詳細件数・行 overhead に割り振った `breakdown` を構造化して返す。内訳の合計は card の token 数に一致するので、Agent はどのフィールドを何 token 削れば通るかを試行せずに知れる。MCP の write がこの理由で拒否されたときは、本文を保存せず、拒否された書き込みの transaction とは別に `task_card_write_refused` を event_log に記録し、応答の `refusal_recorded` で記録できたかを示す。
+**上限までの距離を書き手に返す。**上限は拒否されて初めて知るものにしない。`task_get` と MCP の `task_create` / `task_checkpoint` の成功応答は `card_tokens`・`card_limit`・`card_remaining`・`detail_tokens`・`detail_limit` を含む。card 上限を超えた書き込みは、`field`・`limit`・`actual`・`unit`・`over_by` と、card の token を Task 名・goal・status_text・phase（指定時のみ）・詳細件数・行 overhead に割り振った `breakdown` を構造化して返す。内訳の合計は card の token 数に一致するので、Agent はどのフィールドを何 token 削れば通るかを試行せずに知れる。MCP の write がこの理由で拒否されたときは、本文を保存せず、拒否された書き込みの transaction とは別に `task_card_write_refused` を event_log に記録し、応答の `refusal_recorded` で記録できたかを示す。
 
 フィールドごとの上限（文字数と件数）は、書き込みの前に全フィールドへかけ、超えたフィールドすべてを一度の拒否で `problems` と `over_limit`（`field`・`limit`・`actual`・`unit`）に並べて返す。一フィールドずつ拒否すると、Agent は超えたフィールドの数だけ往復する。上限の値は MCP の Tool 説明にもコードの定数から載せる。
 
-MCP で全文の state を返すのは `task_get` だけである。検索結果、重複候補、楽観チェックで返す現在の state、write の成功応答は card view、つまり goal・status_text・詳細の有無と件数・`updated_at`・`updated_by` だけを返す。全文を write の応答で返すと、読んだつもりのない state が文脈に積もり、card と full detail を分けた意味が薄れる。
+MCP で全文の state を返すのは `task_get` だけである。検索結果、重複候補、楽観チェックで返す現在の state、write の成功応答は card view、つまり goal・status_text・phase（open で指定時のみ）・詳細の有無と件数・`updated_at`・`updated_by` だけを返す。全文を write の応答で返すと、読んだつもりのない state が文脈に積もり、card と full detail を分けた意味が薄れる。
 
 **追記は一箇所だけ許す。**`append_next_action` は next_actions に 1 件足すだけで他のフィールドに触れない。呼び出すのは痛みの記録（9 節の `work`）であって、state を読み終えたセッションではない。痛みは痛かった当人がその場で書くものである。置換は next_actions を丸ごと置き換え、読み取り時の `updated_at` も要求するので、置換で書かせれば、報告は既存の next actions を消すか、state を読みに行く往復のせいで行われないかのどちらかになる。上限・入口拒否・予算判定は置換とまったく同じものを通すので、追記で書ける state は置換でも書けた state に限られる。追記も `updated_at` を動かすため、追記前に読んだ置換は楽観チェックで拒否される。
 
@@ -268,7 +270,7 @@ dormant な Task は bootstrap に載らず、履歴は保持され、明示検�
 
 approach / open questions / blockers / next actions の本文、および Ruling / Checkpoint / Ledger / dormant / closed は載らない。card は有効な ruling の件数だけを details に出す。
 
-Task card は Task 名・goal・statusをラベルつきで運び、approach / open questions / blockers / next actions は本文でなく存在と件数だけを示す。card は作業を開始するための state ではなく、どの Task の詳細を取得するか選ぶ索引である。各 row は MCP がそのまま `task_get` に渡せる完全な `task_id` を持ち、bootstrap 全体も「着手前に task_get」を明記する。これにより、存在を忘れて検索できない問題は card の push で防ぎ、詳細の常時注入は避ける。
+Task card は Task 名・goal・status と、指定されていれば phase をラベルつきで運び、approach / open questions / blockers / next actions は本文でなく存在と件数だけを示す。card は作業を開始するための state ではなく、どの Task の詳細を取得するか選ぶ索引である。各 row は MCP がそのまま `task_get` に渡せる完全な `task_id` を持ち、bootstrap 全体も「着手前に task_get」を明記する。これにより、存在を忘れて検索できない問題は card の push で防ぎ、詳細の常時注入は避ける。
 
 既定の hard cap は次のとおりで、実測で較正する。User は設定画面の「配信」にある「配信量の上限」で一つずつ変えられ、値は `setting` テーブルに置く（README の容量の節）。環境変数は既定値だけを差し替える。外側の予算に含まれる予算（always と Memory、Memory・Task cards・Temporary と TOTAL、card 1 枚と Task cards・Task detail）は、外側を超える値にできない。TOTAL に入る Memory・Task cards・名前だけの行（card overflow）・Temporary は、和も TOTAL を超える値にできず、超える保存は拒否する。bootstrap はこの上限を理由に配信を削らない。
 
@@ -344,7 +346,7 @@ Memory 関連 Tool は `docs/memory.md` 7.1 節に記す。`session_bootstrap` �
 |---|---|
 | `task_create` | 重複照合つきの Task 作成（5.2 節） |
 | `task_get` / `task_search` / `project_list` | 明示取得・検索 |
-| `task_checkpoint` | Agent が state を書く唯一の Tool。Current State の置換と任意の Task 名変更（楽観チェック・重複照合・hard limit・予算判定つき）+ ruling の記録・上書き・定着・取り下げ、artifact の追記。state のスナップショットは保存しない（5.6 節） |
+| `task_checkpoint` | Agent が state を書く唯一の Tool。Current State（phase を含む）の置換と任意の Task 名変更（楽観チェック・重複照合・hard limit・予算判定つき）+ ruling の記録・上書き・定着・取り下げ、artifact の追記。state のスナップショットは保存しない（5.6 節） |
 | `task_propose_close` / `task_withdraw_close_proposal` | 終了の提案と取り下げ（6.1 節） |
 
 有効な ruling は `task_get` が常に返し、artifact と close の checkpoint は `task_get` の展開引数として提供し、Tool 数の増殖を避ける。全文の state を返すのは `task_get` だけで、他の Task 系 Tool は card view と予算を返す（5.3 節）。**`task_close` は Agent 用 MCP に置かない。**提案は close ではないので `task_propose_close` はこの禁止に触れない。
@@ -368,6 +370,10 @@ dashboard は Attention / Memories / Work / Settings & health の四領域を持
 
 Work の `c` は選択中の Task だけを同じ close decision screen で開く。専用一覧、Work、CLI の `task close <id> --outcome ...` は、明示 outcome と proposal acceptance を別操作にする。proposal acceptance は画面に出した proposal と state を transaction 内で再照合する。stale 確認は proposal を受理するときだけで、reason の入力中に Ctrl+C を受けたら変更しない。
 
+**Uramashu（裏摩周）** は、未完了の Task を Project と最終更新日で一覧する任意のツールである。点は各 Task の最後の更新を示す。Project のアイコンで一覧を、日付のセルでその日の分を開ける。
+
+ソースは同じリポジトリに置く。実行ファイルは本体の wheel・デスクトップアプリ・自動更新には含めない。必要な人だけが GitHub Releases から `uramashu.pyz` を取得し、Mashu の checkout で `uv run python /path/to/uramashu.pyz` と実行する。`db.read_only` で読むだけで、自己完結の HTML を書き出してブラウザで開く（`--out`、`--no-open`）。再実行すれば現在の state で作り直す。HTML は Task の内容をそのまま含む私的なデータなので、既定の書き出し先は `~/.cache/mashu/uramashu.html` で、POSIX では所有者だけが読める。
+
 短縮 ID の解決は Memory 側と同じ規則（表示される先頭 8 文字、4 文字未満と多重一致は候補を挙げて拒否）を共用する。
 
 ### 12.3 配送
@@ -389,6 +395,8 @@ Project State: task task_state task_checkpoint task_close_proposal
 共通:          setting（User が変えた上限） schema_migration（適用済みの migration）
                oauth_code_used（交換済みの OAuth 認可コードの hash）
 ```
+
+`task_state.phase` は 5.3 節の六値だけを CHECK で許す nullable な列で、既定値を持たない（0030）。
 
 `ledger` は `prevention_kind` と `filed_task` を持ち（9 節）、CHECK が両者を結ぶ（`filed_task` が非 NULL なら `prevention_kind='work'`）。`ledger` の行は append-only なので、**提出先は行が書かれる前に決まり、後から書き込むことはできない**。矛盾した行を後から直す手段が無いことが、規約ではなく制約で持つ理由である。`ledger` の `ignored_task_id`、`ignored_decision_id`、`ignored_source`（有ったのに使われなかった知識の場所、15 節）は、decision だけを指す行を CHECK で拒む。`ignored_decision_id` は過去の decision を指す CLI 用の引数として残り、MCP の `pain_report` は受け取らない。`memory`、`memory_revision`、`nomination`、`temporary_context` の本文は、空白しか含まない値を CHECK で拒む。
 
