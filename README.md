@@ -1,74 +1,76 @@
-# Mashu（摩周）
+# Mashu
 
-Mashu は、Claude Code や Codex など複数の AI agent が共有する外部記憶である。記録するのは、忘れたことで実際に損害が出たルールのみに限定し、「あとで役に立ちそう」「念のため残しておきたい」という理由では保存しない。記録すべき情報を推測して溜め込む一般的なメモリとは異なり、いわば実害を伴った「失敗記録集」である。
+English | [日本語](README.ja.md)
 
-基本理念は CLAUDE.md や AGENTS.md と同じく、新規セッションに何が重要であるかを伝達することである。Mashu は、実害から生起する指示を複数の CLI が共有できる形で管理するもので、指示ファイルには無い以下の仕組みを持つ。
+Mashu is external memory shared by AI agents such as Claude Code and Codex. It keeps a rule when forgetting it has already caused harm or when the user explicitly asks to keep it. Agents cannot save something just because it might come in handy later. In that sense, Mashu is a record of failures and the rules that came out of them.
 
-- 承認プロセス  
-事故の記録または User の明示指示を根拠とする。agent が独自に提案した規則は、User が承認するまで有効にならない。
-- 配信先の選択  
-全セッション・特定ディレクトリ・特定の作業中といった三段階で、必要なセッションにのみ配信する。
-- 出所と履歴  
-規則の改訂、誰がどの指示で承認したか、遵守しなかった記録を append-only で残し、後から書き換えさせない。
-- 作業状態の引き継ぎ  
-セッションをまたぐ作業の現在地、User がその作業について決定したこと、成果物の場所を Task として次のセッションに渡す。
+Like CLAUDE.md and AGENTS.md, Mashu tells each new session what matters. It lets several CLIs share the same rules and handles four things that instruction files leave to the user.
 
-長い本文は持たない。ドメイン知識、要件定義、設計案などは、たとえば Obsidian の vault やリポジトリを原典とし、Mashu はその場所を指す。ノートの本文は DB に写さず、agent が求めたときに原典から読んで返す（[topic の原典](docs/usage.md#topic-の原典source)を参照）。
+- **Approval**<br>
+Each rule needs an incident report or an explicit instruction from the user. A rule an agent proposes on its own takes effect only after the user approves it.
+- **Selective delivery**<br>
+A rule can apply to every session, to sessions in a particular directory, or to a particular kind of work.
+- **Provenance and history**<br>
+Mashu keeps an append-only record of revisions, who approved each change and on whose instructions, and when a rule went unheeded.
+- **Work across sessions**<br>
+A Task tells the next session where the work stands, what the user decided, and where to find the results.
 
-## ドキュメント
+Longer documents such as design notes and requirements stay in an Obsidian vault or a repository. Mashu stores a reference and reads the original when an agent requests it. See [Topic source](docs/usage.md#topic-source).
 
-| 内容 | 参照先 |
+## Documentation
+
+| Topic | Where to look |
 |---|---|
-| インストールと動作確認 | [デスクトップアプリ](#デスクトップアプリから導入) / [コマンドライン](#コマンドラインから導入) / [導入の確認](#導入の確認) |
-| Agent から使う | [MCP server と hook の設定](docs/setup.md) / [リモートから接続する](docs/setup.md#リモートから接続する) |
-| 日常の操作 | [使い方](docs/usage.md) / [Uramashu](docs/usage.md#uramashu裏摩周) / [更新](docs/usage.md#更新) |
-| コマンドと設定値 | [MCP tool](docs/reference.md#mcp-tool) / [CLI](docs/reference.md#コマンド一覧) / [環境変数](docs/reference.md#環境変数) |
-| 開発 | [手元でビルドする](docs/development.md#手元でビルドする) / [テスト](docs/development.md#テスト) / [リリース](docs/development.md#リリース) |
-| 仕様 | [Memory](docs/memory.md) / [Project State](docs/project-state.md) |
+| Installation and verification | [Desktop app](#installing-with-the-desktop-app) / [Command line](#installing-from-the-command-line) / [Verifying the installation](#verifying-the-installation) |
+| Using Mashu from agents | [MCP server and hooks](docs/setup.md) / [Connecting remotely](docs/setup.md#connecting-remotely) |
+| Day-to-day operation | [Usage](docs/usage.md) / [Uramashu](docs/usage.md#uramashu) / [Updating](docs/usage.md#updating) |
+| Commands and settings | [MCP tools](docs/reference.md#mcp-tools) / [CLI commands](docs/reference.md#cli-commands) / [Environment variables](docs/reference.md#environment-variables) |
+| Development | [Building locally](docs/development.md#building-locally) / [Tests](docs/development.md#tests) / [Releases](docs/development.md#releases) |
+| Specifications | [Memory](docs/memory.md) / [Project State](docs/project-state.md) |
 
 <details>
-<summary>Mashu が持つ記録と配信期間（Memory、Task、Temporary Context、Ledger）</summary>
+<summary>What Mashu stores, when it is delivered, and how long it lasts</summary>
 
-| 種類 | 中身 | 新規セッションへの配信 | 寿命 |
+| Kind | Contents | Delivery to new sessions | Lifetime |
 |---|---|---|---|
-| Memory | 遵守する規則。既定で上限 120 字 | セッション開始時か、特定作業の開始時に配信される | User が廃止（retire）するまで |
-| Task | 複数のセッションにまたがる作業の現在地、User の裁定（ruling）、成果物の場所 | 名前、goal、status、段階（指定時）等を記載した card を配信。全文は `task_get` で取得 | User が終了（close）するまで。14 日活動が無いと休止（dormant）になり、配信されなくなる |
-| Temporary Context | 期限付きの条件 | User が登録したものだけが開始時に配信される | 最長 14 日 |
-| Ledger | 事故の報告、User の指示等の記録 | 配信されない | 追記のみで、永久 |
+| Memory | Rules to follow. Default limit is 120 characters | Delivered at session start or when a specific kind of work begins | Until retired by the user |
+| Task | Current state of work spanning multiple sessions, user rulings, and artifact locations | A card with name, goal, status, phase (when set), and counts is delivered. Full state is read via `task_get` | Until closed by the user. Becomes dormant after 14 days of inactivity and stops being delivered |
+| Temporary Context | Time-bounded conditions | Only entries added by the user are delivered at session start | Up to 14 days |
+| Ledger | Incident reports, user instructions, and related records | Never delivered | Append-only and permanent |
 
-Task は Project にまとめる。仕様書では、この二つを合わせて Project State と呼ぶ。規則が Memory に昇格する経路は[規則が Memory になるまで](docs/usage.md#規則が-memory-になるまで)、配信先と容量は[配信の仕組み](docs/usage.md#配信の仕組み)に記載する。
+Tasks belong to a Project. In the specifications, Projects and Tasks together are called Project State. For how rules are promoted into Memory, see [How a rule becomes a Memory](docs/usage.md#how-a-rule-becomes-a-memory). For delivery scopes and budgets, see [How delivery works](docs/usage.md#how-delivery-works).
 
 </details>
 
-## 導入
+## Installation
 
-### 必要なもの
+### Requirements
 
-- PostgreSQL と、その標準の拡張 pg_trgm。PostgreSQL 17 で動作確認済。類似判定には pg_trgm を利用。
-- Python 3.11 以上
+- PostgreSQL with its standard `pg_trgm` extension. Tested on PostgreSQL 17. `pg_trgm` is used for similarity matching.
+- Python 3.11 or later
 - [uv](https://docs.astral.sh/uv/)
 - git
 
-### デスクトップアプリから導入
+### Installing with the desktop app
 
-[GitHub Releases](https://github.com/unknowns53/mashu/releases) には、正式版ごとに Mac（Apple silicon）用の `Mashu_aarch64.app.tar.gz` と、Windows 用のインストーラ `Mashu_<版>_x64-setup.exe` を用意している。Mac の配布物は、展開すると `Mashu.app` になる。
+[GitHub Releases](https://github.com/unknowns53/mashu/releases) provides `Mashu_aarch64.app.tar.gz` for Mac (Apple silicon) and the Windows installer `Mashu_<version>_x64-setup.exe` for each stable release. Extracting the Mac archive produces `Mashu.app`.
 
-Apple および Microsoft の開発者証明書による署名は行っていない。Mac では、初回に「開発元を確認できない」と表示されるので、システム設定の「プライバシーとセキュリティ」で「このまま開く」をクリックする。Windows では、SmartScreen の警告から実行を許可する。
+The builds are not signed with Apple or Microsoft developer certificates. On Mac, the first launch reports an unverified developer, so open System Settings, go to Privacy & Security, and click Open Anyway. On Windows, allow execution through the SmartScreen warning.
 
-初回起動時、本アプリは Mashu の本体を検索し、見つからなければ既存の場所を指定するかアプリに導入させるかを選ぶ画面を表示する。agent への接続（MCP server と hook の登録）は各ツールの設定ファイルを書き換えるため、アプリでは実行しない。[接続と設定](docs/setup.md)の手順で設定する。
+On first launch, the app searches for a Mashu checkout. If none is found, it shows a setup screen where you can either point to an existing checkout or have the app install Mashu. Because connecting agents (registering the MCP server and hooks) edits each tool's configuration files, the app does not do it. Follow [Connecting agents and setup](docs/setup.md).
 
 <details>
-<summary>初回起動時の自動導入と再開の条件</summary>
+<summary>Automatic first-launch installation and resume conditions</summary>
 
-アプリに導入させる場合、アプリは git、uv、PostgreSQL が揃っていて PostgreSQL が動作しているか確認し、不足しているものと導入方法を示す。揃っていれば、空のフォルダに最新の正式版を clone し、`uv sync --extra mcp`、DB `mashu` の作成、`mashu admin migrate`（DB のスキーマを最新にする SQL の適用）を順に実行する。
+When installing from the app, it checks that git, uv, and PostgreSQL are installed and that PostgreSQL is running, showing what is missing and how to install it. When everything is ready, it clones the latest stable release into an empty folder and runs `uv sync --extra mcp`, creates the `mashu` database, and runs `mashu admin migrate` (which applies the SQL migrations to bring the database schema up to date) in order.
 
-途中で失敗しても、同じフォルダを指定して押し直せば続きから進む。続けられるのは、そのフォルダが同じリポジトリの clone で、手元の変更や `origin/main` に無いコミットが無いときに限る。`MASHU_DATABASE_URL` または `~/.config/mashu/database-url` が既定以外の DB を指すときは、DB を作成せずに `mashu admin migrate` のみを実行する。
+If a step fails, selecting the same folder and running Install again resumes from where it stopped. Resuming is allowed only when the folder is a clone of the same repository with no local edits and no commits absent from `origin/main`. When `MASHU_DATABASE_URL` or `~/.config/mashu/database-url` points to a database other than the default, the app skips database creation and runs only `mashu admin migrate`.
 
 </details>
 
-### コマンドラインから導入
+### Installing from the command line
 
-PostgreSQL が動作している状態で、clone したディレクトリで以下を実行する。
+Start PostgreSQL, then run these commands in the cloned directory.
 
 ~~~bash
 uv sync --extra mcp
@@ -76,16 +78,16 @@ createdb mashu
 uv run mashu admin migrate
 ~~~
 
-接続先の既定値は `dbname=mashu` である。別の PostgreSQL を使用する場合は `MASHU_DATABASE_URL` を設定する。`mashu` をどのディレクトリからでも呼べるようにするには、仮想環境の実行ファイルへ symlink を設定する。
+Mashu connects to `dbname=mashu` by default. Set `MASHU_DATABASE_URL` to use another database. To run `mashu` from any directory, symlink the executable in the virtual environment to a directory on your PATH.
 
 ~~~bash
 export MASHU_DATABASE_URL='dbname=mashu host=localhost'
 ln -s /path/to/mashu/.venv/bin/mashu ~/.local/bin/mashu
 ~~~
 
-### 導入の確認
+### Verifying the installation
 
-`mashu status` の先頭に未適用の migration が表示された場合は、`mashu admin migrate` を実行する。`mashu bootstrap` は、現在のディレクトリで開くセッションに配信される内容と、その token 数を表示する。
+If `mashu status` shows pending migrations at the top, run `mashu admin migrate`. `mashu bootstrap` prints what a session started in the current directory will receive and its token count.
 
 ~~~bash
 mashu status
@@ -93,9 +95,9 @@ mashu bootstrap
 mashu --version
 ~~~
 
-## Agent から使う
+## Using Mashu from agents
 
-Mashu は stdio の MCP server として動作する。Claude Code の基本的な登録は以下のとおりである。
+Mashu runs as a stdio MCP server. Use this command to register it with Claude Code.
 
 ~~~bash
 claude mcp add mashu \
@@ -104,12 +106,12 @@ claude mcp add mashu \
   -- /path/to/mashu/.venv/bin/mashu serve --agent claude
 ~~~
 
-Windows、Codex、Hermes Agent での登録方法と SessionStart・PreToolUse hook の設定は[接続と設定](docs/setup.md)を参照。
+For Windows, Codex, Hermes Agent, and SessionStart and PreToolUse hook configuration, see [Connecting agents and setup](docs/setup.md).
 
-## 操作と更新
+## Operating and updating
 
-デスクトップアプリのほか、TUI（`mashu`）と閲覧専用のブラウザ画面（`mashu gui`）が利用できる。[更新](docs/usage.md#更新)はアプリの設定画面または `tools/update.sh`（Windows では `tools\update.ps1`）から行う。
+Mashu also has a TUI (`mashu`) and a read-only browser view (`mashu gui`). You can [update Mashu](docs/usage.md#updating) from Settings in the desktop app or by running `tools/update.sh` (`tools\update.ps1` on Windows).
 
-## 補遺
+## Appendix
 
-*摩周湖は世界最高クラスの透明度が観測されたことで知られており、どこまでも遡って追跡できる knowledge state を目指して命名した。摩周湖には流れ込む川も流れ出る川も無く、外の流れに属さない閉じた湖という地形は、特定の agent に依存しない独立した knowledge layer という設計思想に対応する。摩周湖は霧で見えないことでも有名であり、本プロジェクトの意義は、霧を晴らして何を信頼してよいかを人が判断できる状態にすることにある。*
+*Lake Mashu (摩周湖) has some of the clearest water ever recorded. The name reflects the idea that we should be able to trace what we know all the way back to its source. No rivers flow into or out of the lake. The lake is a closed basin, much as Mashu is a store of knowledge that belongs to no single agent. Lake Mashu is just as famous for its fog. The point of this project is to clear enough of it for people to judge what they can trust.*

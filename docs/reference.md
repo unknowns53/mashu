@@ -1,109 +1,111 @@
-# リファレンス
+# Reference
 
-[README](../README.md) | [接続と設定](setup.md) | [使い方](usage.md) | [開発](development.md)
+English | [日本語](reference.ja.md)
 
-## 目次
+[README](../README.md) | [Setup](setup.md) | [Usage](usage.md) | [Development](development.md)
 
-- [MCP tool](#mcp-tool)
-- [agent が遵守すること](#agent-が遵守すること)
-- [コマンド一覧](#コマンド一覧)
-- [環境変数](#環境変数)
+## Contents
 
-## MCP tool
+- [MCP tools](#mcp-tools)
+- [Rules for agents](#rules-for-agents)
+- [CLI commands](#cli-commands)
+- [Environment variables](#environment-variables)
 
-MCP tool は 20 個存在する。引数と制限は各 tool の説明として記載されている。
+## MCP tools
 
-| 分類 | Tool | 役割 |
+Mashu exposes 20 MCP tools. Arguments and limits are documented in each tool's description.
+
+| Category | Tool | Purpose |
 |---|---|---|
-| Memory | `session_bootstrap` | 開始時に一度呼び、Memory、Task の card、Temporary Context を受け取る |
-| Memory | `pain_report` | 事故を Ledger に記録し、必要なら candidate を作成する |
-| Memory | `memory_list` | Project の Memory を一覧する。`topic` を渡すと、その topic の本文と source を読む |
-| Memory | `memory_get` | Memory の本文、revision、根拠、retire の理由を読む |
-| Memory | `memory_admit` | User が残すよう求めた規則を、指示の原文つきの candidate にする。「エージェントの承認」がオンなら、その場で採用する |
-| Memory | `memory_nominate` | agent 自身の置き換え案の後継を candidate として作成する |
-| Memory | `memory_change_propose` | agent 自身の変更案（retire、replace、restore、redeliver）を proposal として置く |
-| Memory | `memory_change_apply` | User が承認した proposal を適用する。「エージェントの承認」がオフなら置き換えの proposal は適用せず、User が review で適用する |
-| Memory | `memory_change_instructed` | User が指示した retire、置き換え、復帰を、提案から適用まで一回で実行する。置き換えは「エージェントの承認」がオフなら提案にとどめ、User が review で適用する |
-| Memory | `memory_redeliver` | User が指示した配信先の変更を、提案から適用まで一回で実行する |
-| Memory | `memory_change_withdraw` | 不要となった proposal を取り下げる |
-| Knowledge | `knowledge_read` | topic の source などのノートを、ナレッジの置き場から読む。`#見出し` でその節のみを返す |
-| Knowledge | `knowledge_search` | パスまたは本文に語を含むノートを検索し、相対パスを返す |
-| Project State | `project_list` | Project、そのフォルダ、Task の件数を確認する |
-| Project State | `task_create` | 類似した open な Task が無いか確認してから Task を作成する |
-| Project State | `task_get` | Current State の全文と、User の裁定を User の言葉つきですべて読む。Task を続ける前に必ず呼ぶ |
-| Project State | `task_search` | Task の名前、Current State、User の裁定を検索する |
-| Project State | `task_checkpoint` | Current State を書き換え、User の裁定の記録と取り下げ、artifact の追記をする。agent が Task を書く唯一の tool |
-| Project State | `task_propose_close` | Task の終了を理由つきで提案する |
-| Project State | `task_withdraw_close_proposal` | 終了の提案を取り下げる |
+| Memory | `session_bootstrap` | Call once at session start to receive Memory, Task cards, and Temporary Context |
+| Memory | `pain_report` | Record an incident in the Ledger and create a candidate if needed |
+| Memory | `memory_list` | List Memory for a Project. Passing `topic` returns that topic's rules and source |
+| Memory | `memory_get` | Read a Memory's wording, revisions, provenance, and retirement reason |
+| Memory | `memory_admit` | Turn a rule requested by the user into a candidate with the quoted instruction. Admits immediately when Agent approval is on |
+| Memory | `memory_nominate` | Create a replacement successor candidate drafted by the agent itself |
+| Memory | `memory_change_propose` | Queue an agent-initiated change proposal (`retire`, `replace`, `restore`, `redeliver`) |
+| Memory | `memory_change_apply` | Apply a user-approved proposal. When Agent approval is off, replacement proposals are not applied here and wait for user review |
+| Memory | `memory_change_instructed` | Propose and apply a user-instructed retire, replace, or restore in one step. When Agent approval is off, replacements stay queued as proposals for user review |
+| Memory | `memory_redeliver` | Propose and apply a user-instructed delivery change in one step |
+| Memory | `memory_change_withdraw` | Withdraw a proposal that is no longer needed |
+| Knowledge | `knowledge_read` | Read a note such as a topic `source` from the configured knowledge store. `#heading` returns only that section |
+| Knowledge | `knowledge_search` | Search notes whose path or body contains a term and return relative paths |
+| Project State | `project_list` | Inspect Projects, their folders, and Task counts |
+| Project State | `task_create` | Check for similar open Tasks and create a new Task |
+| Project State | `task_get` | Read full Current State and all user rulings with the user's quotes. Always call before continuing a Task |
+| Project State | `task_search` | Search Task names, Current State, and user rulings |
+| Project State | `task_checkpoint` | Replace Current State, record or withdraw user rulings, and append artifacts. The only tool an agent uses to update a Task |
+| Project State | `task_propose_close` | Propose closing a Task with a reason |
+| Project State | `task_withdraw_close_proposal` | Withdraw a close proposal |
 
-## agent が遵守すること
+## Rules for agents
 
 ~~~text
-誤った作業が実際に出た                              → pain_report（あった知識は violated_memory_id / ignored_task_id / ignored_source で指す）
-User が「覚えて」と言った                           → memory_admit
-User が Memory の retire、置き換え、復帰を指示した  → memory_change_instructed
-User が配信先の変更を指示した                       → memory_redeliver
-次のセッションへ作業を引き継ぐ                      → task_checkpoint
-作業が終わったと判断した                            → task_propose_close
+An incident occurred                                 → pain_report (identify existing knowledge with violated_memory_id / ignored_task_id / ignored_source)
+User said "remember this"                            → memory_admit
+The user asked to retire, replace, or restore a rule  → memory_change_instructed
+The user asked to change a rule's delivery scope      → memory_redeliver
+Handing off work to the next session                 → task_checkpoint
+Work appears complete                                → task_propose_close
 ~~~
 
-- `task_checkpoint` には、次のセッションが必要なもののみを渡す。User の裁定とその取り下げ、外部成果物の場所、goal と approach と blockers の変更、作業を止める前の状態が該当する。進捗、試行の結果、測定、採用しなかった案は commit とプロジェクトの文書に記載する
-- `task_checkpoint` は原則として 1 セッション、1 Task につき作業を離れる前に 1 回実行する。作業の段階が分かれば `phase` に指定する。段階を変更するためだけに記録する必要は無い。記録後に User が新たな決定をした場合等、2 回目以降の書き込みも可能である
-- User によるマージや受け入れが済んだら、`task_propose_close` で終了を提案する。提案後に state を変更すると受理時に再確認が必要になるため、`task_checkpoint` を先に実行する
-- agent 自身が考えた Memory の変更は proposal に留める。Temporary Context の登録、Memory の直接の操作、review は原則として User のみが行う
+- Use `task_checkpoint` to pass on user rulings and withdrawals, external artifact locations, changes to goal, approach, or blockers, and the state before pausing work. Put progress notes, experiment results, measurements, and rejected alternatives in commits and project documentation.
+- As a rule, call `task_checkpoint` once per Task per session before leaving the work. Set `phase` when the current work phase is clear. There is no need to write a checkpoint solely to change `phase`. Additional checkpoints in the same session are allowed when the user makes a new ruling or state changes afterward.
+- Once the user has merged or accepted the work, call `task_propose_close`. Run `task_checkpoint` first, since modifying state after proposing close forces re-confirmation on acceptance.
+- Keep agent-initiated Memory edits as proposals. Adding Temporary Context, editing Memory directly, and reviewing are reserved for the user.
 
-## コマンド一覧
+## CLI commands
 
-各コマンドの詳しい使い方は `mashu <コマンド> --help` で読める。ID は一覧が表示する先頭 8 文字、または 4 文字以上の一意な前方一致で指定できる。
+Run `mashu <command> --help` for full usage of any command. IDs accept the 8-character prefix shown in lists or any unique prefix of 4 or more characters.
 
-User の決定に当たるコマンド（`remember`、`retire`、`restore`、`revise`、`deliver`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。`review --withdraw-change` は端末が無くても使用できるが、その場合は User の指示で queue された replace を取り下げられない。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
+Commands that represent user decisions (`remember`, `retire`, `restore`, `revise`, `deliver`, `review` with `--admit`, `--decline`, `--apply-change`, or `--decline-change`, `task close`, and `task reopen`) refuse to run unless both stdin and stdout are attached to a terminal. `review --withdraw-change` runs without a terminal, except it cannot withdraw a replacement queued under a user instruction. This guard stops agents from executing user decisions from their own shell, while remaining bypassable when a terminal is deliberately attached.
 
-| コマンド | 役割 |
+| Command | Purpose |
 |---|---|
-| `mashu` | TUI を開く |
-| `mashu status` | スキーマ、容量、review 待ちの件数、最近の Ledger、配信の失敗の疑い、活用されなかった知識の件数、action つき topic の提示回数を表示する |
-| `mashu bootstrap` | 現在のディレクトリで開くセッションに配信される内容と token 数を表示する |
-| `mashu gui` | 読み取り専用の一覧をブラウザで開く |
-| `mashu remember` | Memory または Temporary Context を直接登録する |
-| `mashu pain` | 事故を記録する |
-| `mashu review` | candidate と proposal を判断する |
-| `mashu show REF` | Memory、candidate、Ledger、proposal の一件を、根拠と履歴つきで表示する |
-| `mashu memories` | active な Memory を表示する。`--retired` で retire したものと理由を表示する |
-| `mashu ledger` | Ledger を新しい順に表示する |
-| `mashu revise REF` | Memory を改訂する。前の本文は revision として残る |
-| `mashu deliver REF always\|project\|topic` | Memory の配信先を変更する |
-| `mashu retire REF --reason REASON` | Memory を retire する。類似した規則が再度挙がると、この理由を表示して確認を求める |
-| `mashu restore REF --reason REASON` | retire した Memory を戻す |
-| `mashu project`、`mashu folder`、`mashu topic` | Project、フォルダ、topic を一覧し、編集し、削除する |
-| `mashu task` | Task を一覧し、編集する |
-| `mashu guard ACTION` | ACTION に結びついた topic の規則を表示する。PreToolUse hook が呼ぶ |
-| `mashu serve` | MCP server を起動する。`--http` で Streamable HTTP の server になる |
-| `mashu desktop-backend` | デスクトップアプリが子プロセスとして起動する。アプリは `MASHU_DESKTOP_APP=1` を付けて起動し、これが無い backend はエージェントの承認をオンにする要求を拒否する |
-| `mashu admin migrate` | 未適用の migration を実行する |
-| `mashu admin merge-from SOURCE` | 別のマシンの DB の記録を、id と履歴を保ったまま現在の DB へ移行する。同じ名前の Project と topic は一つにまとめる。`--apply` を付けるまでは件数を表示するのみ |
+| `mashu` | Launch the TUI |
+| `mashu status` | Show schema status, capacity, pending review counts, recent Ledger entries, suspected delivery failures, unused existing knowledge counts, and presentation counts for topics bound to actions |
+| `mashu bootstrap` | Print what a session opened in the current directory will receive and its token count |
+| `mashu gui` | Open the read-only browser view |
+| `mashu remember` | Add a Memory or Temporary Context directly |
+| `mashu pain` | Record an incident |
+| `mashu review` | Review candidates and proposals |
+| `mashu show REF` | Show one Memory, candidate, Ledger entry, or proposal with provenance and history |
+| `mashu memories` | List active Memory. Pass `--retired` to list retired rules and their reasons |
+| `mashu ledger` | List Ledger entries in reverse chronological order |
+| `mashu revise REF` | Revise a Memory. The previous wording stays recorded as a revision |
+| `mashu deliver REF always\|project\|topic` | Change a Memory's delivery scope |
+| `mashu retire REF --reason REASON` | Retire a Memory. When a similar rule is later proposed, this reason is shown for confirmation |
+| `mashu restore REF --reason REASON` | Restore a retired Memory |
+| `mashu project`, `mashu folder`, `mashu topic` | List, edit, and remove Projects, folders, and topics |
+| `mashu task` | List and edit Tasks |
+| `mashu guard ACTION` | Print rules for the topic bound to ACTION. Invoked by the PreToolUse hook |
+| `mashu serve` | Start the MCP server. Pass `--http` for a Streamable HTTP server |
+| `mashu desktop-backend` | Spawned as a child process by the desktop app. The app sets `MASHU_DESKTOP_APP=1`, and a backend without it rejects requests to turn Agent approval on |
+| `mashu admin migrate` | Apply pending database migrations |
+| `mashu admin merge-from SOURCE` | Merge records from another machine's database into the current database while keeping IDs and history. Projects and topics with the same name are merged. Prints counts only until `--apply` is passed |
 
-## 環境変数
+## Environment variables
 
-| 変数 | 役割 |
+| Variable | Purpose |
 |---|---|
-| `MASHU_DATABASE_URL` | 接続先の PostgreSQL。未設定または既定と同じ `dbname=mashu` なら `~/.config/mashu/database-url` の一行を読み、それも無ければ `dbname=mashu` |
-| `MASHU_DATABASE_URL_FILE` | 上の接続文字列のファイルの場所を差し替える |
-| `MASHU_AGENT` | MCP server が記録する agent の名前。`serve --agent` と同様 |
-| `MASHU_PUBLIC_URL`、`MASHU_AUTH_SECRET`、`MASHU_LOGIN_PASSWORD`、`MASHU_HTTP_TOKEN` | `serve --http` の公開 URL、署名の鍵、OAuth のパスワード、固定の bearer token。[リモートから接続する](setup.md#リモートから接続する)を参照 |
-| `MASHU_VAULT_ROOT` | Obsidian の vault の絶対パス。topic の source の解決と、`knowledge_read` の読む先に使用 |
-| `MASHU_DRIVE_FOLDER_ID` | `knowledge_read` が読む Google ドライブのフォルダの ID。設定すると `MASHU_VAULT_ROOT` より優先する |
-| `MASHU_BANNED_PATTERNS` | 書き込みを拒否する禁止パターンのファイルの場所。検査の仕組みは [docs/memory.md](memory.md) に記載 |
-| `MASHU_GUARD_ACTIONS` | PreToolUse hook が action を判定する規則のファイルの場所。既定は `.mashu-guard-actions` |
-| `MASHU_EXE` | デスクトップアプリが起動する `mashu` の実行ファイル |
-| `MASHU_TEST_DB` | テスト用の DB の名前。既定は `mashu_test` |
-| 容量・字数・ruling 上限系（13 変数） | 容量、本文の字数、Task ごとの ruling の件数と字数の既定値を差し替える。DB の `setting` テーブルに値がある上限には無効（下の一覧を参照） |
-| `MASHU_TASK_LEASE_DAYS` | Task の lease（活動期限）の日数。既定は 14 |
-| `MASHU_MATCH_THRESHOLD` | 重複や類似を判定する trigram の類似度の閾値。既定は 0.45 |
+| `MASHU_DATABASE_URL` | Target PostgreSQL connection string. If unset or equal to the default `dbname=mashu`, Mashu reads a single line from `~/.config/mashu/database-url`, falling back to `dbname=mashu` |
+| `MASHU_DATABASE_URL_FILE` | Override the path to the connection string file above |
+| `MASHU_AGENT` | Agent name recorded by the MCP server, equivalent to `serve --agent` |
+| `MASHU_PUBLIC_URL`, `MASHU_AUTH_SECRET`, `MASHU_LOGIN_PASSWORD`, `MASHU_HTTP_TOKEN` | Public URL, signing key, OAuth password, and fixed bearer token for `serve --http`. See [Connecting remotely](setup.md#connecting-remotely) |
+| `MASHU_VAULT_ROOT` | Absolute path to an Obsidian vault. Used to resolve topic `source` paths and as the read target for `knowledge_read` |
+| `MASHU_DRIVE_FOLDER_ID` | Google Drive folder ID read by `knowledge_read`. Takes precedence over `MASHU_VAULT_ROOT` when set |
+| `MASHU_BANNED_PATTERNS` | Path to the banned-patterns file that rejects matching writes. See [docs/memory.md](memory.md) for how checks work |
+| `MASHU_GUARD_ACTIONS` | Path to the rules file used by the PreToolUse hook to resolve actions. Defaults to `.mashu-guard-actions` |
+| `MASHU_EXE` | Path to the `mashu` executable launched by the desktop app |
+| `MASHU_TEST_DB` | Test database name. Defaults to `mashu_test` |
+| Capacity, length, and ruling limit overrides (13 variables) | Override default budgets, rule text length, and per-Task ruling count and character limits. Ignored for any limit that has a row in the database `setting` table (see list below) |
+| `MASHU_TASK_LEASE_DAYS` | Task lease (activity window) in days. Defaults to 14 |
+| `MASHU_MATCH_THRESHOLD` | Trigram similarity threshold for duplicate and similarity checks. Defaults to 0.45 |
 
 <details>
-<summary>容量・字数・ruling 上限の既定値を差し替える環境変数（13 変数）</summary>
+<summary>Environment variables overriding default capacity, length, and ruling limits (13 variables)</summary>
 
-以下の環境変数は既定値のみを差し替える。DB の `setting` テーブルに値がある上限には無効である。
+These variables override defaults only. They have no effect on any limit that already has a value in the database `setting` table.
 
 - `MASHU_TOTAL_CAPACITY`
 - `MASHU_CAPACITY`

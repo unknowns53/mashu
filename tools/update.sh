@@ -40,7 +40,7 @@ archive="Mashu_aarch64.app.tar.gz"
 
 # The release carries the app for Apple silicon only.
 [[ "$(uname -m)" == "arm64" ]] ||
-  fail "the release's app is for Apple silicon (arm64) Macs only; on this Mac, build the app as the README's 手元でビルドする describes"
+  fail "the release's app is for Apple silicon (arm64) Macs only. On this Mac, follow the build instructions in docs/development.md"
 for tool in git uv curl; do
   command -v "$tool" >/dev/null || fail "$tool was not found"
 done

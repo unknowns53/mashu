@@ -1,18 +1,20 @@
-# Agent への接続と導入設定
+# Connecting agents and setup
 
-[README](../README.md) | [使い方](usage.md) | [リファレンス](reference.md) | [開発](development.md)
+English | [日本語](setup.ja.md)
 
-## 目次
+[README](../README.md) | [Usage](usage.md) | [Reference](reference.md) | [Development](development.md)
 
-- [MCP server を登録する](#mcp-server-を登録する)
-- [SessionStart hook で開始時の配信を自動化する](#sessionstart-hook-で開始時の配信を自動化する)
-- [PreToolUse hook で特定操作の前に規則を示す](#pretooluse-hook-で特定操作の前に規則を示す)
-- [Hermes Agent の Discord の会話に配信する](#hermes-agent-の-discord-の会話に配信する)
-- [リモートから接続する](#リモートから接続する)
+## Contents
 
-## MCP server を登録する
+- [Registering the MCP server](#registering-the-mcp-server)
+- [Automating startup delivery with the SessionStart hook](#automating-startup-delivery-with-the-sessionstart-hook)
+- [Showing rules before specific actions with the PreToolUse hook](#showing-rules-before-specific-actions-with-the-pretooluse-hook)
+- [Delivering to Hermes Agent Discord conversations](#delivering-to-hermes-agent-discord-conversations)
+- [Connecting remotely](#connecting-remotely)
 
-Mashu は stdio の MCP server として動作する。Claude Code には以下のように登録する。
+## Registering the MCP server
+
+Mashu runs as a stdio MCP server. Use this command to register it with Claude Code.
 
 ~~~bash
 claude mcp add mashu \
@@ -21,11 +23,11 @@ claude mcp add mashu \
   -- /path/to/mashu/.venv/bin/mashu serve --agent claude
 ~~~
 
-agent の名前は `serve` の `--agent` または環境変数 `MASHU_AGENT` で指定する。Codex など別の MCP client でも、同様に `mashu serve` を stdio server として登録する。
+Set the agent name with `serve --agent` or the `MASHU_AGENT` environment variable. For other MCP clients such as Codex, register `mashu serve` as a stdio server in the same way.
 
-### Windows の登録
+### Windows registration
 
-Windows では、`mashu.exe` ではなく同じフォルダの `python.exe` に `-m mashu` を渡して登録する。
+On Windows, use `python.exe` from the same directory as `mashu.exe` and pass `-m mashu`.
 
 ~~~powershell
 claude mcp add mashu `
@@ -34,11 +36,11 @@ claude mcp add mashu `
   -- C:\path\to\mashu\.venv\Scripts\python.exe -m mashu serve --agent claude
 ~~~
 
-`uv sync` は mashu のバージョンが変わるたびに `.venv\Scripts\mashu.exe` を再作成する。Windows では実行中の `mashu.exe` を削除も改名もできないため、MCP server が `mashu.exe` で動作していると、セッションを閉じるまで更新が止まる。`python.exe` は Python の版が変わらない限り再作成されないため、セッションを開いたまま更新できる。
+`uv sync` recreates `.venv\Scripts\mashu.exe` whenever the Mashu version changes. Because Windows cannot delete or rename a running `mashu.exe`, running the MCP server via `mashu.exe` blocks updates until the session closes. `python.exe` is not recreated unless the Python version changes, so updates work while sessions stay open.
 
-## SessionStart hook で開始時の配信を自動化する
+## Automating startup delivery with the SessionStart hook
 
-`tools/sessionstart_guard.py` を SessionStart hook に登録すると、セッションの開始時と再開時に bootstrap の内容を配信する。compaction（文脈の要約）の後には、要約で欠落した内容を再度配信する。その際、compaction の前にセッションが読んだ topic と、PreToolUse hook が示した topic の規則も添える。
+Registering `tools/sessionstart_guard.py` as a SessionStart hook delivers bootstrap contents when a session starts or resumes. After compaction (context summarization), it re-delivers what compaction dropped, along with the rules for any topics the session read before compaction and any topics shown by the PreToolUse hook.
 
 ~~~json
 {
@@ -59,26 +61,26 @@ claude mcp add mashu `
 ~~~
 
 <details>
-<summary>hook の無い client での設定（AGENTS.md / CLAUDE.md）</summary>
+<summary>Setup for clients without hooks (AGENTS.md / CLAUDE.md)</summary>
 
-hook の無い client では、`AGENTS.md` または `CLAUDE.md` に以下の行を記載し、agent に `session_bootstrap` を呼ばせる。
+If your client has no hooks, add these lines to `AGENTS.md` or `CLAUDE.md` so the agent calls `session_bootstrap`.
 
 ~~~markdown
-# Mashu（外部記憶）
+# Mashu (external memory)
 
-- Mashu MCP が接続されているセッションでは、開始時に一度 session_bootstrap を呼ぶ。SessionStart hook が既に配信していれば不要
+- In sessions connected to Mashu MCP, call session_bootstrap once at startup. Skip if the SessionStart hook has already delivered it.
 ~~~
 
 </details>
 
-## PreToolUse hook で特定操作の前に規則を示す
+## Showing rules before specific actions with the PreToolUse hook
 
-`tools/pretooluse_guard.py` を PreToolUse hook に登録すると、action を結びつけた topic（[Topic](usage.md#topic) を参照）の規則を、その action に該当する tool call に `additionalContext` として配信する。呼び出しは止めない。初回の呼び出しと、compaction 後にそれぞれ 1 回ずつ配信する。compaction 後の再配信がその topic の規則を既に含んでいれば、その compaction の後には配信しない。topic に source があれば、規則の後に `Source: ...` の一行で原典を示す。
+Registering `tools/pretooluse_guard.py` as a PreToolUse hook delivers the rules of any topic bound to an action (see [Topics](usage.md#topics)) as `additionalContext` on matching tool calls. It does not block the call. It delivers once on the first matching call and once after each compaction. If post-compaction re-delivery already included that topic's rules, the hook skips delivering them again after that compaction. When the topic has a source, a single `Source: ...` line follows the rules.
 
-Task、Agent、SendMessage の呼び出しは、組み込みの `delegate` action として扱う。
+Calls to `Task`, `Agent`, and `SendMessage` are handled as the built-in `delegate` action.
 
 <details>
-<summary>PreToolUse hook の設定例と .mashu-guard-actions の書式</summary>
+<summary>PreToolUse hook configuration and .mashu-guard-actions format</summary>
 
 ~~~json
 {
@@ -98,7 +100,7 @@ Task、Agent、SendMessage の呼び出しは、組み込みの `delegate` actio
 }
 ~~~
 
-組み込み以外の tool や、Bash のコマンドから action を判定する規則は、環境ごとに異なるためリポジトリ外に配置する。既定のファイルは `.mashu-guard-actions` で、別の場所を使用する場合は `MASHU_GUARD_ACTIONS` で指定する。一行に一つの規則を `action 名`、`subject`、`式` の順に記入する。subject が `tool` なら tool の名前全体と照合する。hook はその tool の呼び出しでしか起動しないため、`tool` 規則で照合する tool の名前は上の `matcher` にも追加する（例: `Task|Agent|SendMessage|Bash|mcp__some-server__start_task`）。subject が `command` なら正規表現として Bash のコマンドと照合する。書式が壊れた行は、その行のみ無視される。
+Rules that map non-built-in tools or Bash commands to an action vary per environment and live outside the repository. The default file is `.mashu-guard-actions`, and `MASHU_GUARD_ACTIONS` overrides its path. Each line holds one rule with `action name`, `subject`, and `pattern` in that order. When `subject` is `tool`, the pattern matches the entire tool name. Because the hook only runs for tools listed in `matcher`, add any tool name matched by a `tool` rule to `matcher` above as well (for example, `Task|Agent|SendMessage|Bash|mcp__some-server__start_task`). When `subject` is `command`, the pattern is matched as a regular expression against the Bash command. Malformed lines are ignored individually.
 
 ~~~text
 delegate tool mcp__some-server__start_task
@@ -107,16 +109,16 @@ remote-shell command \b(cluster-wrapper|scheduler-cmd)\b
 
 </details>
 
-## Hermes Agent の Discord の会話に配信する
+## Delivering to Hermes Agent Discord conversations
 
-Hermes は MCP server をどの Project のフォルダでもない場所で起動し、MCP の返り値を従わないデータとして包む。`tools/hermes_plugin` を Hermes の plugin として導入すると、Discord の会話の最初のターンと、圧縮で要約に置き換わった後のターンに、bootstrap の内容を `pre_llm_call` の文脈として差し込む。
+Hermes starts MCP servers outside any Project directory and wraps MCP return values as untrusted data. Installing `tools/hermes_plugin` as a Hermes plugin injects bootstrap contents into `pre_llm_call` context on the first turn of a Discord conversation and on the first turn after compression replaces history with a summary.
 
-Hermes のホームの `plugins/mashu` をこのフォルダへの junction（Windows）または symlink にして、`config.yaml` の `plugins.enabled` に `mashu` を追加する。
+Link `plugins/mashu` under the Hermes home directory as a junction (Windows) or symlink to `tools/hermes_plugin`, and add `mashu` to `plugins.enabled` in `config.yaml`.
 
 <details>
-<summary>チャンネルと Project の対応設定（mashu-channels.json）</summary>
+<summary>Mapping channels to Projects (mashu-channels.json)</summary>
 
-Project は、Hermes のホームの `mashu-channels.json` で、スレッドまたはチャンネルの ID に結びつける。スレッド、親チャンネル、チャンネルの順に引き、いずれにも該当しなければ Project の無い bootstrap を配信する。対応表は毎ターン読み直すため、書き換えに再起動は不要である。
+Bind Projects to thread or channel IDs in `mashu-channels.json` under the Hermes home directory. Lookup checks thread, parent channel, and channel in that order. If none match, bootstrap is delivered without a Project. The mapping file is re-read on every turn, so edits require no restart.
 
 ~~~json
 {"123456789012345678": "des"}
@@ -124,37 +126,37 @@ Project は、Hermes のホームの `mashu-channels.json` で、スレッドま
 
 </details>
 
-## リモートから接続する
+## Connecting remotely
 
-クラウドで動作する agent は、手元の `mashu serve` を stdio で起動できず、外部通信も HTTPS のみに限られる。`mashu serve --http` は同じ tool を Streamable HTTP の `/mcp` で提供する。DB をネットワーク越しに利用できる PostgreSQL（pg_trgm が利用可能なもの）に置き、Mac、Windows、クラウドのすべてがその一つの DB を読み書きする。
+Cloud-hosted agents cannot spawn a local `mashu serve` over stdio and can reach external hosts only over HTTPS. `mashu serve --http` serves the same tools over Streamable HTTP at `/mcp`. Place the database on a network-accessible PostgreSQL instance with `pg_trgm` available so Mac, Windows, and cloud sessions all read and write the same database.
 
-接続は以下の二通りで認証する。
+Clients can authenticate with OAuth or a fixed bearer token.
 
-| 方式 | 使用する client | 設定 |
+| Method | Clients | Configuration |
 |---|---|---|
-| OAuth | claude.ai のカスタムコネクタ、Claude Code の `claude mcp add --transport http` | `MASHU_LOGIN_PASSWORD`。サインインの途中で Mashu のページが開き、このパスワードで承認する |
-| 固定の bearer token | Claude Code の `.mcp.json` など、ヘッダーを送れる client | `MASHU_HTTP_TOKEN`（32 文字以上）。`Authorization: Bearer <token>` で送信する |
+| OAuth | claude.ai custom connectors, Claude Code via `claude mcp add --transport http` | `MASHU_LOGIN_PASSWORD`. During sign-in, a Mashu page opens and approves the request with this password |
+| Fixed bearer token | Clients that can send custom headers, such as Claude Code `.mcp.json` | `MASHU_HTTP_TOKEN` (32 or more characters). Sent as `Authorization: Bearer <token>` |
 
-OAuth のクライアント登録、認可コード、access token、refresh token は、いずれも `MASHU_AUTH_SECRET` で署名した値である。サーバーが保存するのは交換済みの認可コードの hash（`oauth_code_used` 表）のみで、同じ認可コードの二度目の交換を拒否する。再起動しても、インスタンスが 0 台に縮んでもサインインは切れない。`MASHU_AUTH_SECRET` を変更すると、すべての client がサインインし直しになる。refresh token を一つずつ失効させる手段は無い。登録できる戻り先は claude.ai の `https://claude.ai/api/mcp/auth_callback` と、loopback（`localhost`、`127.0.0.1`）のみである。
+OAuth client registrations, authorization codes, access tokens, and refresh tokens are all values signed with `MASHU_AUTH_SECRET`. The server stores only hashes of exchanged authorization codes (in the `oauth_code_used` table) to reject a second exchange of the same code. Sign-ins survive restarts and scale-to-zero. Changing `MASHU_AUTH_SECRET` signs out all clients. Individual refresh tokens cannot be revoked. Allowed redirect URIs are limited to `https://claude.ai/api/mcp/auth_callback` and loopback (`localhost`, `127.0.0.1`).
 
-### 導入手順
+### Setup steps
 
-1. DB を用意する。Neon や Supabase などで空の DB を作成し、手元から `MASHU_DATABASE_URL='<接続文字列>' uv run mashu admin migrate` を実行する。手元の DB を移す場合は、`pg_dump -Fc mashu > mashu.dump` で書き出し、空の DB に `pg_restore --no-owner --no-acl -d '<接続文字列>' mashu.dump` で戻す。稼働中のサーバーを新しい版に更新するときも、先に手元から同じ `mashu admin migrate` を適用する
-2. サーバーを配置する。リポジトリの `Dockerfile` は 8080 番で `mashu serve --http` を起動する。Cloud Run の場合は `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` で配置し、環境変数を設定する。`MASHU_PUBLIC_URL` は払い出された URL（末尾に `/mcp` を付けない）。`.git-banned-patterns` はイメージに含まれない（`.dockerignore` で除外している）ため、禁止パターンのファイルを secret としてファイルで mount し、その場所を `MASHU_BANNED_PATTERNS` に設定する。設定しない場合、本名やホームのパスを含む書き込みも検査されずに通る
-3. ナレッジを Google ドライブから読ませる場合は、Cloud Run のサービスアカウントのメールアドレス（`gcloud run services describe mashu --region <リージョン> --format 'value(spec.template.spec.serviceAccountName)'`、空なら Compute Engine の既定のアカウント）に、vault のフォルダを閲覧者として共有する。プロジェクトで Google Drive API を有効にし（`gcloud services enable drive.googleapis.com`）、フォルダの URL の末尾の ID を `MASHU_DRIVE_FOLDER_ID` に設定する。鍵ファイルは作成しない
-4. client を登録する。claude.ai では設定のコネクタから「カスタムコネクタを追加」を選び、`<MASHU_PUBLIC_URL>/mcp` を入力する。Claude Code ではリポジトリの `.mcp.json` に下の設定を置き、token を環境変数で渡す。クラウドの Claude Code では、環境の設定で `MASHU_HTTP_TOKEN` を渡し、ネットワークの許可にサーバーのホストを追加する
-5. 手元の Mac と Windows も同じ DB を参照するように、`~/.config/mashu/database-url`（Windows では `%USERPROFILE%\.config\mashu\database-url`）に新しい DB の接続文字列を一行で記載する。デスクトップアプリ、hook、MCP の登録はそれぞれ別の環境変数で mashu を起動するが、このファイルはすべてが読む。`MASHU_DATABASE_URL` が既定と同じ `dbname=mashu` の登録もこのファイルを読むため、登録し直す必要は無い。それ以外の値を設定している登録は、そちらが優先される
-6. 別のマシンが独自の DB を持っている場合は、そのマシンで `mashu admin merge-from 'dbname=mashu host=localhost'` を実行して移行件数を確認し、`--apply` を付けて共有 DB へ移行する。移行先は前の手順のファイルで決まる。`--dsn` で渡すと接続文字列がパスワードごとプロセス一覧に出るため、使用しない
+1. Prepare the database. Create an empty database on a provider such as Neon or Supabase and run `MASHU_DATABASE_URL='<connection string>' uv run mashu admin migrate` locally. To migrate an existing local database, export it with `pg_dump -Fc mashu > mashu.dump` and load it into the empty database with `pg_restore --no-owner --no-acl -d '<connection string>' mashu.dump`. When updating a running server to a newer release, apply the same `mashu admin migrate` locally first.
+2. Deploy the server. The repository `Dockerfile` starts `mashu serve --http` on port 8080. On Cloud Run, deploy with `gcloud run deploy mashu --source . --region asia-northeast1 --allow-unauthenticated` and configure the environment variables. Set `MASHU_PUBLIC_URL` to the assigned URL without a trailing `/mcp`. Because `.git-banned-patterns` is excluded from the image (via `.dockerignore`), mount the banned-patterns file as a secret file and point `MASHU_BANNED_PATTERNS` to its path. Without it, writes containing real names or home paths pass unchecked.
+3. To read knowledge from Google Drive, share the vault folder as Viewer with the Cloud Run service account email (`gcloud run services describe mashu --region <region> --format 'value(spec.template.spec.serviceAccountName)'`, or the default Compute Engine service account if empty). Enable the Google Drive API in the project (`gcloud services enable drive.googleapis.com`) and set `MASHU_DRIVE_FOLDER_ID` to the ID at the end of the folder URL. Do not create a key file.
+4. Register the client. In claude.ai, open Settings > Connectors, choose Add custom connector, and enter `<MASHU_PUBLIC_URL>/mcp`. In Claude Code, place the configuration below in the repository `.mcp.json` and supply the token through an environment variable. In cloud Claude Code, pass `MASHU_HTTP_TOKEN` in the environment settings and allow the server's host in network permissions.
+5. Point local Mac and Windows machines to the same database by writing the new connection string as a single line in `~/.config/mashu/database-url` (`%USERPROFILE%\.config\mashu\database-url` on Windows). The desktop app, hooks, and MCP registrations launch `mashu` with different environment variables, and all of them read this file. Registrations whose `MASHU_DATABASE_URL` is the default `dbname=mashu` also read this file, so they do not need to be re-registered. Any registration that sets a different value takes precedence.
+6. If another machine has its own local database, run `mashu admin merge-from 'dbname=mashu host=localhost'` on that machine to inspect the counts, then run it again with `--apply` to merge into the shared database. The destination comes from the file created in the previous step. Do not pass `--dsn`, since that exposes the connection string and password in the process list.
 
 <details>
-<summary>Claude Code 用 .mcp.json の設定例</summary>
+<summary>Example .mcp.json for Claude Code</summary>
 
 ~~~json
 {
   "mcpServers": {
     "mashu": {
       "type": "http",
-      "url": "https://<MASHU_PUBLIC_URL のホスト>/mcp",
+      "url": "https://<MASHU_PUBLIC_URL host>/mcp",
       "headers": { "Authorization": "Bearer ${MASHU_HTTP_TOKEN}" }
     }
   }
@@ -163,20 +165,20 @@ OAuth のクライアント登録、認可コード、access token、refresh tok
 
 </details>
 
-### リモート接続の環境変数
+### Environment variables for remote access
 
-| 変数 | 内容 |
+| Variable | Purpose |
 |---|---|
-| `MASHU_DATABASE_URL` | 共有する DB の接続文字列 |
-| `MASHU_PUBLIC_URL` | サーバーの外から見た URL。https でなければならない |
-| `MASHU_AUTH_SECRET` | 署名の鍵。32 バイト以上のランダムな値（`openssl rand -hex 32` など） |
-| `MASHU_LOGIN_PASSWORD` | OAuth のサインインを承認するパスワード |
-| `MASHU_HTTP_TOKEN` | 固定の bearer token。使用しない場合は設定しない |
-| `MASHU_AGENT` | 書き込みの記録に残る名前。`Dockerfile` の既定は `claude@cloud` |
-| `MASHU_BANNED_PATTERNS` | 禁止パターンのファイルの場所。mount した secret のパス |
+| `MASHU_DATABASE_URL` | Connection string for the shared database |
+| `MASHU_PUBLIC_URL` | External URL of the server. Must use `https` |
+| `MASHU_AUTH_SECRET` | Signing key. Random value of at least 32 bytes (for example, `openssl rand -hex 32`) |
+| `MASHU_LOGIN_PASSWORD` | Password that approves OAuth sign-ins |
+| `MASHU_HTTP_TOKEN` | Fixed bearer token. Leave unset if unused |
+| `MASHU_AGENT` | Agent name recorded on writes. Defaults to `claude@cloud` in `Dockerfile` |
+| `MASHU_BANNED_PATTERNS` | Path to the banned-patterns file, pointing to the mounted secret |
 
-### リモート利用時の注意点
+### Notes on remote use
 
-書き込みは `MASHU_AGENT` の名前で記録されるため、手元の `serve --agent` も `claude@mac`、`codex@win` のようにマシン名を含めると、どのマシンからの記録か区別できる。
+Writes are recorded under `MASHU_AGENT`, so including the machine name in local `serve --agent` values (such as `claude@mac` or `codex@win`) makes it easy to see which machine recorded an entry.
 
-リモートのサーバーは Project のフォルダで起動しないため、Project はフォルダから決まらない。agent は `session_bootstrap(project=...)` で名前を渡し、`task_create` にも `project` を渡す。SessionStart hook と PreToolUse hook は手元のプロセスであるため、リモートのみで使用するセッションでは動作しない。リモートのサーバーは会話を区別できないため、セッションが topic を読んだかどうかは記録せず、`pain_report` の配信失敗の内訳では不明に数える。tool の説明に載る上限の数値は、サーバー起動時の値のままになる。`CLAUDE.md` に [SessionStart hook](#sessionstart-hook-で開始時の配信を自動化する) の節にある hook の無い client 向けの行を記載する。
+Because a remote server does not start inside a Project folder, the Project cannot be inferred from the working directory. The agent passes the project name via `session_bootstrap(project=...)` and passes `project` to `task_create`. SessionStart and PreToolUse hooks are local processes and do not run in remote-only sessions. Because the remote server cannot distinguish individual conversations, it does not track whether a session read a topic, and delivery-failure breakdowns for `pain_report` count those as unknown. The limits embedded in tool descriptions remain whatever values were read when the server started. Add the hookless-client instruction from [Automating startup delivery with the SessionStart hook](#automating-startup-delivery-with-the-sessionstart-hook) to `CLAUDE.md`.

@@ -1,5 +1,5 @@
 # The remote MCP server: `mashu serve --http`, for agents that reach Mashu over HTTPS.
-# Configuration comes from the environment; see "リモートから接続" in README.md.
+# For the remote server's environment variables, see docs/setup.md.
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
 
 WORKDIR /app

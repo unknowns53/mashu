@@ -1,450 +1,451 @@
-# Mashu Memory 仕様
+# Mashu Memory Specification
 
-Memory は、忘れたことで実害が生じた規則と、User が明示的に記録を指示した規則を対象とする。
+English | [日本語](memory.ja.md)
 
-agent が経験や嗜好から「あとで役に立ちそうな情報」を推測して登録する機能は設けない。事故の報告と User の明示指示は、登録時に必要な根拠として記録する（2 節）。
+Memory covers only rules whose omission caused actual harm and rules that the user explicitly instructed Mashu to record.
 
-作業状態の管理と bootstrap 全体の配信量については [Project State 仕様](project-state.md) を参照。
+Mashu does not let agents guess from experience or preferences what might be useful later and save it. Incident reports and explicit user instructions are recorded as the evidence required at admission (Section 2).
 
-[README](../README.md) | [Project State 仕様](project-state.md) | [接続と設定](setup.md) | [使い方](usage.md) | [リファレンス](reference.md)
+For work-state management and overall bootstrap delivery budgets, see the [Project State Specification](project-state.md).
 
-## 目次
+[README](../README.md) | [Project State Specification](project-state.md) | [Setup](setup.md) | [Usage](usage.md) | [Reference](reference.md)
 
-- [登録対象](#1-コンセプト) / [実証の定義](#2-実証の定義) / [Ledger](#3-ledger配信されない記録)
-- [昇格](#41-昇格admission) / [容量](#42-容量) / [廃止](#43-retire) / [配信](#5-配信) / [Temporary Context](#6-temporary-context)
-- [MCP tool](#71-memory-関連-mcp-tool) / [CLI](#72-cli) / [スキーマ](#8-スキーマmemory-の-13-表) / [再発時の確認](#10-配信の評価と再発時の確認)
+## Contents
 
-## 1. コンセプト
+- [Concept](#1-concept) / [Definition of evidence](#2-definition-of-evidence) / [Ledger](#3-ledger-undelivered-records)
+- [Admission](#41-admission) / [Capacity](#42-capacity) / [Retire](#43-retire) / [Delivery](#5-delivery) / [Temporary Context](#6-temporary-context)
+- [MCP tools](#71-memory-mcp-tools) / [CLI](#72-cli) / [Schema](#8-schema-13-memory-tables) / [Evaluating delivery](#10-evaluating-delivery-and-checking-recurrences)
 
-次のセッションに配信する規則の総量を小さく保つため、採用時に根拠を確認し、配信先ごとに容量を制限する。
+## 1. Concept
 
-| | Memory の扱い |
+To keep the total volume of rules delivered to the next session small, Mashu verifies evidence at admission and caps capacity per delivery scope.
+
+| | How Memory works |
 |---|---|
-| 登録の根拠 | 事故の報告または User の明示指示 |
-| 配信 | 対象となる規則の全文、topic は見出しと発動条件 |
-| 容量 | 採用時に配信先ごとの上限を確認 |
-| Review | 例外処理（週に数件） |
-| 未審査の知識 | 一切配信されない |
+| Evidence for admission | Incident report or explicit user instruction |
+| Delivery | Full text of applicable rules. For topics, heading and trigger |
+| Capacity | Checked per delivery scope at admission |
+| Review | Exception handling (a few items per week) |
+| Unreviewed knowledge | Never delivered |
 
-将来の有用性を基準に候補を作成すると、採否の判断、重複照合、不要になった規則の廃止に要する作業量が増加する。agent は自分が何を知らないかを知らないので、検索に任せた規則は必要なときに参照されない。一方、規則が増えればセッション開始時の配信量の上限を超える。このため、登録対象を限定する。
+Creating candidates on speculative future usefulness increases the effort spent judging admission, checking duplicates, and retiring stale rules. Because an agent does not know what it does not know, rules left to search go unread when needed. At the same time, letting rules grow unchecked breaks the startup delivery budget. That is why admission is restricted.
 
-基本理念は `CLAUDE.md` や `AGENTS.md` と同じく、新規セッションに何が重要であるかを伝達することである。これらの指示ファイルに記載するような規則を、複数の CLI が共有できる形で管理する。
+The basic idea matches `CLAUDE.md` and `AGENTS.md`: communicating what matters to a new session. Mashu manages rules of that kind in a form shared across multiple CLIs.
 
-一般的なメモや資料は、各プロジェクトの文書や Obsidian に記載する。作業状態は Project State として管理する（[Project State 仕様](project-state.md) 2 節）。
+General notes and reference materials belong in project documents or Obsidian. Work state is managed as Project State (see [Project State Specification](project-state.md), Section 2).
 
-## 2. 実証の定義
+## 2. Definition of evidence
 
-次の二つだけを実証と認める。
+Mashu accepts two kinds of evidence.
 
-| 実証 | 定義 | 昇格候補になる条件 |
+| Evidence | Definition | Condition for becoming a candidate |
 |---|---|---|
-| **事故** | 知識の欠落・陳腐化が誤った作業を実際に生んだ | 1 回で候補になる |
-| **明示** | User が記録を明示的に指示した | 即時（経路は 4.1 節） |
+| **Incident** | Missing or outdated knowledge actually produced wrong work | One occurrence creates a candidate |
+| **Explicit instruction** | The user explicitly instructed Mashu to record a rule | Immediate (see Section 4.1 for paths) |
 
-「あとで役立ちそう」という理由のみでは候補を作成しない。
+"Might be useful later" alone never creates a candidate.
 
-事故を根拠とする場合、初回の事故は防止できない。再発を待たずに対策を検討できるよう、最初の報告から候補を作成する。
+When evidence comes from an incident, the first occurrence cannot be prevented. A candidate is created on the first report so prevention can be considered without waiting for a recurrence.
 
-## 3. `ledger`（配信されない記録）
+## 3. `ledger` (undelivered records)
 
-`ledger` は、事故報告や User の指示等、規則の採否を判断する根拠を記録する。記録自体に review は不要である。
+`ledger` records evidence used to judge whether to adopt a rule, such as incident reports and user instructions. Recording an entry requires no review.
 
-記録は追記のみ（append-only）とし、報告ごとに 1 件を追加する。
+Records are append-only, adding one row per report.
 
 <details>
-<summary>ledger の各フィールド</summary>
+<summary>Fields of ledger</summary>
 
-| フィールド | 内容 |
+| Field | Meaning |
 |---|---|
-| kind | `incident`（誤った作業が出た）/ `explicit`（User 明示の記録。4.1 節の即時経路が evidence として残す）/ `claimed`（agent が引用した User の記録指示。4.1 節の経路 2 が evidence として残す）/ `proposed`（agent が自分の replace 提案のために書いた後継の本文。User の指示ではない）/ `friction`（報告は受けず、既存の行だけがある） |
-| what | 何が起きたか |
-| prevention | 何を知っていれば防げたか。**照合のキーになる本文** |
-| project_id | 起きた Project |
-| source | セッション参照 |
-| violated_memory_id | 報告者が「届いていたのに守られなかった」と名指した active Memory（任意） |
-| ignored_task_id | 報告者が「state にあったのに使わなかった」と名指した Task（任意。読んだかどうかは問わない） |
-| ignored_decision_id | その Task の中で事態を扱っていた過去の decision（任意。ignored_task_id を伴う。CLI の `--ignored-decision` だけが渡す） |
-| ignored_source | 報告者が「ここにあったのに使わなかった」と名指した指示ファイルや skill（任意。~ かリポジトリからのパス、または `skill <name>`） |
-| created_at | 記録時刻 |
+| `kind` | `incident` (wrong work occurred) / `explicit` (explicit user record, written as evidence by the immediate path in Section 4.1) / `claimed` (user instruction quoted by an agent, written as evidence by path 2 in Section 4.1) / `proposed` (replacement wording drafted by an agent for its own replace proposal, not a user instruction) / `friction` (no longer accepted on write, historical rows only) |
+| `what` | What went wrong |
+| `prevention` | What knowledge would have prevented it. **The text matched during similarity lookup** |
+| `project_id` | Project where it occurred |
+| `source` | Session reference |
+| `violated_memory_id` | Active Memory named by the reporter as delivered yet not followed (optional) |
+| `ignored_task_id` | Task named by the reporter as holding the knowledge in its state without being used (optional, regardless of whether it was read) |
+| `ignored_decision_id` | Past decision on that Task that already addressed the situation (optional, requires `ignored_task_id`, passed only via CLI `--ignored-decision`) |
+| `ignored_source` | Instruction file or skill named by the reporter as holding the knowledge without being used (optional, path relative to `~` or the repository, or `skill <name>`) |
+| `created_at` | Recording timestamp |
 
 </details>
 
-`ledger` の内容はセッションに配信しない。以後の事故報告との照合や、候補の採否を判断する際の根拠として利用する。
+`ledger` rows are never delivered to sessions. They are used for similarity matching against future incident reports and as evidence when reviewing candidates.
 
-**照合は pg_trgm で行う。** 埋め込みモデルは使わない。`pain_report`（7.1 節）は登録時に prevention を、既存の `ledger` の行、retire された Memory の tombstone、active な Memory と照合して返す。
+**Matching uses `pg_trgm`.** No embedding model is used. When `pain_report` (Section 7.1) records an entry, it matches `prevention` against existing `ledger` rows, retired Memory tombstones, and active Memory, and returns the matches.
 
-指定された Memory、廃止した Memory、active な Memory、審査中の候補の順で確認する。
+Checks run in order: explicitly named Memory, retired Memory, active Memory, then pending candidates.
 
 <details>
-<summary>照合順序と各段階の処理</summary>
+<summary>Matching order and behavior at each step</summary>
 
-0. **報告者が `violated_memory_id` で active Memory を名指した**場合は照合より先に、その Memory に対する配信失敗として扱う（2 と同じく候補を作らず、`delivery_failure_suspected` を記録する）。名指された Memory が存在しないか active でなければ、何も書かずに拒否する。retire された規則は配信されておらず、守られなかった規則にはなれないからである。event の detail の `found_by` は `reported` で、類似度で見つけた 2 の `similarity` と区別する。`prevention_kind='work'` でも記録し、work は通常どおり Task に積む
-1. **retire された Memory**（tombstone）に閾値以上で当たった場合も、retire の理由・種別・後継または移動先を返す。withdrawn / legacy との衝突は候補に添え、通常の incident 条件による候補生成を止めない。理由を読まずに採用することは許さない（4.1 節）。relocated は警告として示すが候補を止めない。superseded に対応する後継が同じ内容で active なら、active Memory に当たった場合として配信を調べる
-2. **active な Memory** との類似度が閾値以上の場合、同一の規則を再度採用しても再発防止にはならないため、昇格候補を作成しない。`ledger` に報告を記録し、配信失敗の疑い（`delivery_failure_suspected`）を `event_log` に記録する。`mashu status` には直近 30 日の件数を表示する（10 節）。日本語では同じ内容を別の表現で記載すると、類似度が 0.05〜0.1 程度にとどまり、閾値 0.45 に達しないことがある。このため、報告者が該当する Memory を指定する経路（0）を用意している
-3. **pending の昇格候補** に閾値以上で当たった場合は、新しい候補を作らず**今回の `ledger` の行を既存候補の evidence に追加する**（4.1 節）
-4. `incident` は単独で昇格候補を生成する
+0. **When the reporter names an active Memory in `violated_memory_id`**, Mashu treats it as a delivery failure for that Memory before running similarity matching (as in step 2, it creates no candidate and logs `delivery_failure_suspected`). If the named Memory does not exist or is not active, the call is rejected without writing anything, since a retired rule was not delivered and cannot have been violated. The event detail sets `found_by` to `reported`, distinguishing it from `similarity` in step 2. This is also recorded when `prevention_kind='work'`, while the work item is still appended to the Task as usual.
+1. **When matching a retired Memory** (tombstone) at or above the threshold, Mashu returns the retirement reason, kind, and successor or relocation destination. Conflicts with `withdrawn` or `legacy` rules are attached to the candidate without blocking normal incident candidate creation, and admission without reading those reasons is disallowed (Section 4.1). `relocated` appears as a warning without blocking candidate creation. If a `superseded` rule's successor is active with matching content, Mashu treats it as hitting an active Memory and investigates delivery.
+2. **When similarity to an active Memory** reaches or exceeds the threshold, adopting the same rule again will not prevent recurrence, so no candidate is created. Mashu writes the report to `ledger` and records `delivery_failure_suspected` in `event_log`. `mashu status` shows the last 30 days' count (Section 10). In Japanese, paraphrasing the same rule can score around 0.05 to 0.1, below the 0.45 threshold. Step 0 exists so reporters can name the violated Memory directly.
+3. **When matching a pending candidate** at or above the threshold, Mashu does not create a new candidate and instead **appends the new `ledger` row as evidence on the existing candidate** (Section 4.1).
+4. An `incident` alone creates a new candidate.
 
-報告者が `ignored_task_id` で Task を、または `ignored_source` で指示ファイルや skill を名指した場合は、照合 2 で配信失敗が見つからなければ 3 と 4 に進まず、候補を作らない。知識はその場所にあったので、欠けていたのは知識ではない。ここで「そこを読んでから動く」という規則を候補にしても、失敗したことを繰り返し求めるだけで、その review は User に回る。`ledger` の行は残り、`knowledge_unused` を event_log に記録し、`mashu status` が直近 30 日の件数を出す。この件数は Memory の入口ではなく、その場所の引き渡し方を疑う材料になる（`docs/project-state.md` 15 節）。その場所の文面や届き方を直すなら、それは `prevention_kind='work'` として Task に積む。名指されたものが候補を作らない以上、`prevention` に本文の上限は掛けない。名指された Task が無いか、decision がその Task のものでなければ、何も書かずに拒否する
+When the reporter names a Task in `ignored_task_id` or an instruction file or skill in `ignored_source`, and step 2 finds no delivery failure, Mashu stops before steps 3 and 4 and creates no candidate. The knowledge already existed there, so missing knowledge was not the issue. Turning "read that place before acting" into a candidate only asks the agent to stop failing at what it just failed to do and pushes review work onto the user. The `ledger` row is kept, `knowledge_unused` is logged in `event_log`, and `mashu status` displays the last 30 days' count. That count informs how that source is handed off rather than feeding Memory (see [Project State Specification](project-state.md), Section 15). To improve that source's wording or delivery, file it on a Task with `prevention_kind='work'`. Because naming an ignored source never creates a candidate, the rule text length limit is not applied to `prevention`. If the named Task does not exist, or the named decision does not belong to that Task, the call is rejected without writing anything.
 
-`violated_memory_id` と `ignored_task_id` は、完全な id のほかに、SessionStart フックが出す 8 文字の前置きでも受ける。フックで配信されたセッションは完全な id を持たないからである
+Both `violated_memory_id` and `ignored_task_id` accept either a full UUID or the 8-character prefix printed by the SessionStart hook, since hook-delivered sessions do not have full IDs.
 
 </details>
 
-閾値は実測で較正する。機械判定を確定に使わず、類似候補を提示して人または報告した agent に同一の事故を防止する規則かどうかを確認させる。
+The threshold is calibrated empirically. Automated matching is never final on its own. Similar matches are presented so a human or the reporting agent can verify whether they prevent the same incident.
 
-## 4. 記憶（memory）
+## 4. Memory
 
-実証つきで昇格したものだけが入る。
+Only rules promoted with evidence enter Memory.
 
-| フィールド | 内容 |
+| Field | Meaning |
 |---|---|
-| content | push される全文。規則だけを一文で書き、新しく書く本文は 1 件 `content_limit`（既定 120 字）まで |
-| project_id | 所属 Project。無指定は全域を意味する（delivery = `always` の規則と、Project を持たない topic の規則がこれに当たる）。`always` の規則は所属 Project を持たず、DB の CHECK が拒む。候補の Project や、配信を変える前の Project は、`always` で書くときに落とす。CLI で `always` に `--project` を添えると拒否する。delivery = `project` の規則は、`memory_project` に挙げたほかの Project にも届く |
-| delivery | `always` / `project` / `topic:<name>` |
-| evidence | 根拠となる `ledger` の行への参照（1 件以上、必須）。参照先が実在する `ledger` の行であることは DB のトリガが検証する。`ledger` は append-only なので、書き込み時に実在した参照は失われない |
-| status | `active` / `retired` |
-| retirement_kind / retire_reason | retire したときだけ持つ。理由は必須。kind は `withdrawn` / `superseded` / `relocated` / `legacy` |
-| superseded_by | `superseded` の後継 Memory ID |
-| relocated_to_kind / relocated_to_id | `relocated` の移動先 |
+| `content` | Full text pushed to sessions. Write only the rule in one sentence. Newly written text is capped at `content_limit` (default 120 characters) |
+| `project_id` | Owning Project. `NULL` means global (applies to `always` rules and rules in topics without a Project). `always` rules cannot have a `project_id`, enforced by a database `CHECK` constraint. Any candidate Project or prior Project is dropped when writing as `always`. Passing `--project` with `always` in the CLI is rejected. Rules with `delivery = 'project'` also reach any additional Projects listed in `memory_project` |
+| `delivery` | `always` / `project` / `topic:<name>` |
+| `evidence` | References to one or more supporting `ledger` rows (required). A database trigger verifies that every referenced `ledger` row exists. Because `ledger` is append-only, valid references at write time can never break |
+| `status` | `active` / `retired` |
+| `retirement_kind` / `retire_reason` | Present only when retired. Reason is required. `retirement_kind` is `withdrawn` / `superseded` / `relocated` / `legacy` |
+| `superseded_by` | Successor Memory ID when `superseded` |
+| `relocated_to_kind` / `relocated_to_id` | Relocation target when `relocated` |
 
-- 汎用の Entity / Version / Proposal の表は持たない。本文の revision 表と、既存 Memory の retire / replace / restore / redeliver だけを扱う `memory_change` を使う
-- **evidence の無い active な記憶は存在できない**（User 明示の場合は明示の記録そのものが evidence になる）
-- content の改訂は User のみが行い、revision に旧本文が残る
-- **content には 1 件ごとに 120 字（`char_length`。既定値で、設定画面の `content_limit` で変えられる）の上限を置く。**規則の理由・測定値・日付・経緯は `why`（500 字まで）に書き、evidence の `ledger` の行の `what` として残す。`why` を渡さなければ `what` は定型文になる。理由はあとからデスクトップアプリの「編集」から足したり、最新の理由を元に書き直したりできる。どちらも、`mashu remember` が書くのと同じ kind = `explicit` の行（`prevention` はその時点の本文）として evidence に加わり、前の理由も残る。理由だけを変えたときは本文・配信・`updated_at` は変わらない。`ledger` の行は追記しかできないので、書き忘れた理由を残す道はこれだけである。`ledger` の行は `memory_get` で読めるが push されない。容量（4.2 節）が縛るのは Active な Memory の総量で、1 件の長さではない。本文に理由や測定値が混ざると、規則そのものが読み取りにくくなる。上限を掛けるのは呼び出し側が新しく書く本文だけで、`mashu remember` / TUI の登録、`memory_admit` と `memory_nominate` の本文、候補と Memory の本文の編集、採用時の書き換え、`pain_report` の `rule` の `prevention`（候補の本文になる）が当たる。Temporary Context からの変換も、新しい Memory の本文を作るので当たる。書き換えずに引き継ぐ本文、つまり本文を変えない候補の採用、復帰、配信の変更、retire には掛けない。上限より前に書かれた本文を、ほかの操作のたびに書き直させないためである。超えた書き込みはフィールド名・上限・実際の長さを添えて拒否し、残りの置き場所（MCP では `why`、CLI では `--why`、`pain_report` では `what`）を文面で示す。空白しか含まない本文は、push すると空行になるだけなので、同じ経路で拒否し、DB の CHECK でも止める
-- 個人識別情報（本名、所属、学籍番号、ホームディレクトリを含む絶対パス）を含む書き込みは入口で拒否する。パターン一覧はリポジトリ外の既存ファイル（commit hook と共用）を読む。一覧が見つからない、または読めないときは「合格」ではなく「検査できなかった」と報告して書き込みを通す
-- 例外として、参照を持つフィールド（`conversation_ref`、evidence の `ref`、artifact の `locator`）だけはホームディレクトリを `~` に書き換えてから検査する。これらのフィールドに入るホームのパスは禁止パターンによる拒否の大半を占め、参照は誰かが選んだ本文ではないので、書き換えても provenance は崩れない。本文のフィールドは書き換えずに拒否する
-- 拒否には、当たった引数の名前（リストの項目なら `artifacts[0].locator` のように位置まで）と、その本文の中の文字位置とパターンの番号を添える。どこを直せばよいかが分からない拒否は、agent に関係のない引数を書き直させるだけだからである。当たった文字列とパターンそのものは拒否理由にもログにも載せない。一覧は非公開で、拒否は記録に残るからである
+- Mashu has no generic Entity, Version, or Proposal tables. It uses a wording revision table (`memory_revision`) and `memory_change`, which covers only `retire`, `replace`, `restore`, and `redeliver` of existing Memory.
+- **No active Memory can exist without evidence.** For explicit user entries, the explicit record itself serves as evidence.
+- Only the user revises `content`, and previous wording remains in `memory_revision`.
+- **Each `content` is capped at 120 characters (`char_length`, default, configurable via `content_limit` in Settings).** Put rationale, measurements, dates, and background in `why` (up to 500 characters), stored in `what` of the supporting `ledger` row. If `why` is omitted, `what` uses a standard placeholder. Reasons can later be added or rewritten from the latest reason using Edit in the desktop app. Either way, Mashu appends a new `kind = 'explicit'` `ledger` row (with `prevention` set to the current wording) to `evidence` while preserving earlier reasons. Changing only the reason leaves `content`, delivery, and `updated_at` unchanged. Because `ledger` is append-only, this is the only way to add a forgotten reason. `ledger` rows are readable via `memory_get` and are never pushed. Capacity (Section 4.2) bounds total active Memory rather than individual rule length. Mixing rationale or measurements into rule text makes the rule itself harder to read. The length limit applies only to newly written rule text: `mashu remember` and TUI creation, `memory_admit` and `memory_nominate` wording, editing candidate or Memory wording, rewriting at admission, `pain_report` with `prevention_kind='rule'` (`prevention` becomes candidate text), and converting from Temporary Context (which creates new Memory text). Operations that carry existing text forward without rewriting it—admitting an unedited candidate, restoring, changing delivery, and retiring—are exempt so rules written before a limit was lowered do not have to be rewritten on every unrelated action. Exceeding the limit returns a rejection naming the field, limit, actual length, and where the extra detail belongs (`why` in MCP, `--why` in CLI, `what` in `pain_report`). Whitespace-only text would push blank lines and is rejected on the same path as well as by a database `CHECK` constraint.
+- Writes containing personally identifying information (real names, affiliations, student IDs, absolute paths containing home directories) are rejected at entry. The banned-pattern list is read from an external file outside the repository (shared with the commit hook). If the file is missing or unreadable, Mashu allows the write while reporting that the check could not be run rather than reporting a pass.
+- As an exception, reference fields (`conversation_ref`, `ref` in evidence, and `locator` in artifacts) rewrite the home directory prefix to `~` before checking. Home paths in reference fields account for most banned-pattern rejections, and references are not authored prose, so normalizing them preserves provenance. Text body fields are rejected without rewriting.
+- Rejections report the offending argument name (down to the list index, such as `artifacts[0].locator`), the character position within the string, and the pattern number. Rejections that do not say where to fix the input only make agents rewrite unrelated arguments. The matched substring and pattern itself are never included in rejection messages or logs because the pattern list is private and rejections are recorded.
 
-### 4.1 昇格（admission）
+### 4.1 Admission
 
-候補（nomination）を作れるのは二経路である。
+Mashu creates candidates (nominations) in two cases.
 
-1. `pain_report` の incident（自動生成）
-2. agent が会話中の User の記録指示を引用する場合（`memory_admit` に本文と指示の短い原文を渡す。指示は kind = `claimed` の `ledger` の行として残り、それが evidence になる。`why` を添えると、その行の `what` に理由が残る。この先は次に述べる「エージェントの承認」で分かれる）
+1. An `incident` reported via `pain_report` (created automatically)
+2. An agent quoting a user's instruction from conversation via `memory_admit` with the wording and a short quote of the instruction. The instruction is stored as a `kind = 'claimed'` `ledger` row that serves as evidence. Passing `why` records the rationale in `what` of that row. What happens next depends on Agent approval below.
 
-agent が User の明示指示を引用して規則を新規登録または置換できるかどうかは、User が「エージェントの承認」（`setting` の `agent_approval`）で決定する。既定はオフである。デスクトップアプリの設定、TUI の Settings、`mashu approval on|off` のいずれかで変更する。agent も CLI を実行できるため、`mashu approval on` は標準入出力が端末であり、確認時に `on` と入力された場合のみ有効になる。オフにする際の確認は不要である。
+Whether an agent can add or replace a rule by quoting an explicit user instruction is controlled by the user through Agent approval (`agent_approval` in `setting`), which defaults to off. Change it in the desktop app under Settings, in the TUI under Settings, or with `mashu approval on|off`. Because agents can run CLI commands too, `mashu approval on` succeeds only when stdin and stdout are attached to a terminal and the user types `on` at the prompt. Turning it off requires no confirmation.
 
-サーバーは、引用された指示が実際にあったか、その場の訂正を今後も遵守すべき規則として記録する意図があったかを検証できない。MCP instructions のみでは agent による誤認を防止できないため、どのモデルに承認を委ねるかは User が判断する。
+The server cannot verify whether the quoted instruction actually occurred or whether an in-conversation correction was meant to become a standing rule. Because MCP instructions alone cannot prevent agents from misreading intent, the user decides which models to trust with immediate approval.
 
-- オフのとき、`memory_admit` は候補を作るだけで採用しない。`ledger` の行の `what` には、理由の下に agent が引いた原文と会話参照を入れ、review で読めるようにする。本文が既存の pending 候補と照合で一致すれば、その候補の evidence に足す。応答は候補が待ち行列にあることを告げ、User に「記憶した」と報告しないよう文面で指示する。delivery と topic は User が review で選ぶので、agent が渡しても読まない。候補 ID を渡す採用は拒否する。`memory_change_instructed` の replace は提案を作るだけで適用せず、`memory_change_apply` も replace の提案を適用しない。
-- オンのとき、`memory_admit` は候補の作成と採用を同じ transaction で行い、1 回の呼び出しで完了する。replace も提案から適用まで 1 回で行う。
+- When off, `memory_admit` creates a candidate without admitting it. In `what` of the `ledger` row, Mashu places the quoted instruction and conversation reference below the rationale so they are visible in review. If the wording matches an existing pending candidate, it appends evidence to that candidate instead. The response tells the agent the candidate is queued and instructs it not to tell the user the rule was saved. Because the user selects delivery and topic during review, any delivery or topic passed by the agent is ignored. Admitting by candidate ID is rejected. `memory_change_instructed` for `replace` creates a proposal without applying it, and `memory_change_apply` refuses to apply `replace` proposals.
+- When on, `memory_admit` creates and admits the candidate in one transaction in a single call, and `replace` proposes and applies in one call.
 
-どちらの場合も、retire・復帰・配信の変更は明示指示を受けた agent がその場で実行する。agent の実行には別画面での再承認を要求しない。 出所には `user_instruction` と指示の短い原文、会話参照を記録し、actor は agent として残す。MCP の Tool は承認の種類を引数に取らず、サーバーが `user_instruction` を記録する。agent が実行できる承認はそれしか無いので、引数にしても誤りの元にしかならない。これは認証ではなく監査用の出所記録であり、サーバーは会話中に本当にその指示があったか検証できない。agent 自身の有用性判断、confidence、反対が無かったことは承認ではない。MCP instructions と運用上の信頼でこの境界を守る。
+In either mode, `retire`, `restore`, and delivery changes under explicit user instruction take effect immediately when executed by an agent, without requiring separate confirmation in another screen. Provenance records `user_instruction`, the short instruction quote, and the conversation reference, while keeping the agent as the actor. MCP tools do not take approval type as an argument because `user_instruction` is the only approval type an agent can execute, so exposing it as a parameter would only invite errors. This is an audit trail, not authentication: the server cannot verify that the instruction genuinely happened in conversation. An agent's own usefulness judgment, confidence, or absence of objection is not approval. This boundary rests on MCP instructions and operational trust.
 
-agent による新規採用は、エージェントの承認がオンのときだけ、明示指示の根拠を伴う `memory_admit` を通る。`memory_nominate` は候補を作るだけで採用せず、agent が自分で出す replace 提案の後継候補を作るときに使う。その本文は User の指示ではないので、kind = `proposed` の `ledger` の行と候補として記録し、似た pending 候補にも合流しない（合流すると提案が固定した本文と違うものが返る）。MCP 側に会話の真正性を検証する仕組みはない。**agent が独自に判断した採用・retire・置換・復帰は提案にとどめ、明示指示かサーバーに実装済みの条件が無ければ適用しない。**直接 CLI / TUI 操作は `user_direct` として agent の実行とは区別する。
+Agent-initiated admission passes through `memory_admit` with explicit instruction provenance only when Agent approval is on. `memory_nominate` creates a candidate without admitting it and is used to draft a successor for an agent's own `replace` proposal. Because that wording is not a user instruction, it is stored as a `kind = 'proposed'` `ledger` row and candidate, and never merges into a similar pending candidate (merging would return text different from what the proposal pinned). MCP has no mechanism to prove conversation authenticity. **Admission, retirement, replacement, and restoration initiated by an agent on its own stay as proposals and are never applied without explicit instruction or a server-enforced condition.** Direct CLI and TUI actions record `user_direct` to distinguish them from agent actions.
 
 <details>
-<summary>既存候補の確認、再送時の処理と配信先の指定</summary>
+<summary>Checking existing candidates, replay handling, and specifying delivery</summary>
 
-エージェントの承認がオンのとき、本文を渡された `memory_admit` は、agent がまだ読んでいないものがあれば採用せずに止まる。一つは候補が照合によって既存の pending 候補に合流した場合で、agent はその候補の本文と evidence を見ていない。もう一つは候補が withdrawn / legacy の conflict を持ち、その conflict ID と conflict に触れた指示が承認根拠に無い場合である。止まったときは作った `ledger` の行と候補だけを確定し、候補の `version` と conflict を返す。agent はそれを読み、`nomination_id` と読み取った version を渡して `memory_admit` を呼び直す。この経路では本文・project・kind・evidence・conflict が読み取り後に変わっていれば適用を拒否する。admission の request ID には初回応答全体を保存し、後から Memory が編集・retire されても再送には同じ応答を返す。止まった応答も request ID とともに記録し、同じ request ID の再送には最初の停止応答を返して、`ledger` の行と候補の evidence を増やさない。
+When Agent approval is on, a `memory_admit` call given wording stops without admitting if there is information the agent has not yet read. One case is when similarity matching merged into an existing pending candidate whose wording and evidence the agent has not seen. The other is when the candidate has `withdrawn` or `legacy` conflicts whose conflict IDs and an instruction addressing them are absent from the approval provenance. When it stops, Mashu commits only the `ledger` row and candidate and returns the candidate's `version` and conflicts. The agent reads them and calls `memory_admit` again with `nomination_id` and that `version`. That path rejects admission if wording, project, kind, evidence, or conflicts changed after reading. Admission stores the entire initial response under the request ID so retries return the same response even if the Memory was later edited or retired. Stopped responses are also stored under the request ID so replaying the same request ID returns the initial stopped response without duplicating `ledger` rows or candidate evidence.
 
-エージェントの承認がオンのとき、`memory_admit` で `delivery='topic'` にまだ無い topic を指定するときは、発動条件の一文（`topic_trigger`）と、見出しを載せる Project（省略すると全セッション）を添える。topic は記憶の採用に進む直前に同じ transaction で作り、採用せずに止まった場合も、容量の判定などで拒否された場合も作らない。空の topic を残さないためである。作成の event には採用と同じ承認出所を記録する。発動条件が無いときは、何を渡せばよいかを示して拒否する。既にある topic に発動条件を渡せるのは、その topic と同じ発動条件・Project のとき（同じ request の再送）だけである。新しい topic の原典（5 節の source）は `topic_source` で添えられ、既にある topic に渡せるのは同じ source のときだけである。
+When Agent approval is on and `memory_admit` specifies `delivery='topic'` with a topic that does not yet exist, pass a one-sentence trigger (`topic_trigger`) and optionally the Project where its heading should appear (omitting lists it in all sessions). The topic is created in the same transaction immediately before admitting the Memory, and is not created if admission stops or fails capacity checks, avoiding empty topics. The topic creation event records the same approval provenance as admission. Omitting `topic_trigger` returns a rejection stating what to pass. Passing a trigger for an existing topic is allowed only when its trigger and Project match the existing topic (for request replay). A new topic's source (Section 5) may be passed via `topic_source`, and is allowed on an existing topic only when it matches the existing source.
 
-直接操作と review では User が delivery を選ぶ。エージェントの承認がオンで agent が採用する場合は、nomination の Project と既定 delivery を使い、必要な指定は提案に含める。
+In direct actions and review, the user picks delivery. When Agent approval is on and an agent admits, Mashu uses the nomination's Project and default delivery, with any overrides included in the proposal.
 
 </details>
 
-同一の規則について複数回の判断を必要としないよう、候補の作成前に pending の候補と照合する。類似度が閾値以上の場合は既存の候補に今回の `ledger` の行を evidence として追加する。再発回数は採否の判断材料となるため、個々の報告は残す。
+To avoid making the user judge the same rule multiple times, Mashu matches against pending candidates before creating a new one. If similarity meets or exceeds the threshold, the new `ledger` row is added as evidence on the existing candidate. Because recurrence count informs review, every individual report is kept.
 
-保留中（`deferred_at`）の候補に evidence が追加された場合、保留を解除して一覧に再表示する。再発により判断の前提が変わるためである。以前の判断理由も確認できるように、保留の理由（`defer_reason`）は残す。
+When new evidence is added to a postponed (`deferred_at`) candidate, Mashu clears its postponed state and brings it back into the active list because recurrence changes the basis for judgment. The previous postponement reason (`defer_reason`) stays recorded so earlier reasoning remains visible.
 
-**retire された Memory との衝突は、admission のすべての経路で確認する。**withdrawn / legacy は conflict として理由を提示し、その判断を踏まえて採用する指示を記録する。経路ごとの扱いは次のとおり。
+**Conflicts with retired Memory are checked on every admission path.** `withdrawn` and `legacy` rules are surfaced as conflicts with their reasons, requiring an explicit instruction acknowledging them before admission.
 
 <details>
-<summary>廃止した規則と衝突した場合の操作別の処理</summary>
+<summary>Handling conflicts with retired rules by operation</summary>
 
-| 経路 | 扱い |
+| Path | Behavior |
 |---|---|
-| `pain_report`（1） | 通常の条件で候補を生成し、衝突した tombstone の id を `conflicts` に記録する。active な後継と一致すれば配信問題として扱う |
-| `memory_admit` に本文を渡す経路（2） | 候補に衝突した tombstone を記録し、review に表示する。エージェントの承認がオンなら、withdrawn / legacy はその conflict を踏まえた明示指示なしに採用できず、採用せずに候補を返す。relocated / superseded は警告として応答に含める |
-| `memory_admit` / `memory_change_apply` | nomination または proposal の version、対象、後継内容・Project・evidence、conflict の現在状態を照合し、読み取り後に変わっていたら拒否する。適用承認根拠を event に保存する |
-| CLI / TUI の直接操作（登録、本文の書き換え、Temporary Context からの変換） | 直接操作として `user_direct` を保存する。withdrawn / legacy の conflict は理由を見せ、対象 ID の明示的な確認を要求する |
+| `pain_report` (1) | Creates a candidate under normal rules and stores conflicting tombstone IDs in `conflicts`. Matching an active successor is treated as a delivery issue |
+| `memory_admit` with wording (2) | Records conflicting tombstones on the candidate and displays them in review. When Agent approval is on, `withdrawn` or `legacy` conflicts block admission without an explicit instruction addressing them, returning the candidate instead. `relocated` and `superseded` appear as warnings in the response |
+| `memory_admit` / `memory_change_apply` | Verifies current nomination or proposal version, target, successor wording, Project, evidence, and conflicts, rejecting if anything changed after reading. Stores approval provenance on the event |
+| Direct CLI / TUI actions (adding, editing wording, converting from Temporary Context) | Records `user_direct`. For `withdrawn` or `legacy` conflicts, displays the reasons and requires explicit confirmation of the conflicting IDs |
 
 </details>
 
-衝突の有無にかかわらず、新たな根拠は候補一覧で確認できる。withdrawn / legacy との衝突がある場合は、廃止理由を確認した上での明示的な採用指示を必要とする。
+With or without conflicts, new evidence appears in the candidate list. Whenever a `withdrawn` or `legacy` conflict exists, admission requires an explicit instruction made after reading the retirement reason.
 
-### 4.2 容量
+### 4.2 Capacity
 
-bootstrap で配信する Memory の合計には上限がある（`memory_capacity`、既定 2000 token）。上限を超える場合は昇格を拒否する。既存の Memory を廃止するか、配信先を project または topic に限定してから再度実行する。
+Total Memory delivered in bootstrap is capped (`memory_capacity`, default 2000 tokens). Promotions that would exceed the cap are rejected. Retire existing Memory or narrow delivery to `project` or `topic` before retrying.
 
-agent が検索によって未配信の規則を参照する機能は無い。このため、配信対象の全量が上限内に収まるよう、採用時に容量を確認する。
+Because agents have no search tool for undelivered rules, capacity is enforced at admission so everything eligible fits in startup delivery.
 
-期限付きの条件も有効期間中は毎回配信されるため、配信量の制限を設ける。
+Time-bounded conditions are also delivered on every session while active, so they have their own cap.
 
-Memory の 2000 token とは別に、Temporary Context には 400 token を割り当てる（[Project State 仕様](project-state.md) 8 節）。最長 2 週間の条件によって恒久的な規則の採用が制限されないよう、上限は別々に適用する。配信量の合計は 4000 token 以内とする。
+Separate from Memory's 2000 tokens, Temporary Context has a 400-token budget (see [Project State Specification](project-state.md), Section 8). Keeping the caps separate prevents conditions lasting up to two weeks from blocking permanent rules. Total bootstrap delivery stays within 4000 tokens.
 
-`always` は全 Project に配信される。特定の Project でのみ必要な規則を登録する余地を確保するため、Memory 全体の上限に加えて `always` の上限を設ける（`always_capacity`、既定 800 token）。
+Because `always` rules reach every Project, Mashu caps `always` separately (`always_capacity`, default 800 tokens) inside the overall Memory budget to leave room for Project-specific rules.
 
-複数の Project に配信する規則は、各 Project の配信量に算入する。本文の改訂、復帰、配信先の追加時には、対象となる全 Project について容量を確認する。
+A rule delivered to multiple Projects counts toward each Project's budget. Revising wording, restoring, and adding target Projects check capacity across every affected Project.
 
-規則の長さは一定でないため、容量は token 数で判定する。
+Because rule lengths vary, capacity is measured in tokens.
 
-`always` の上限を超える場合、特定の Project でのみ必要な規則は配信先を限定できる（`mashu deliver <id> project --project <name>`）。
+When `always` is full, rules needed only in specific Projects can be narrowed (`mashu deliver <id> project --project <name>`).
 
-拒否の文面は、書き込み前の空きを示す。always への追加が拒否されたときは、代わりに topic へ置いた場合に `always` の容量から使われる量も添える。Project を持たない既存 topic ごとの見出しの増分（規則を持つ topic なら規則数の表記が変わる分だけ、空の topic なら行全体）と、新しい topic なら見出し一行ぶんの見積もり方である。topic への追加が見出しの行で拒否されたときは、その行の全文と token 数を示す。空の topic は見出しを出さないので、最初の規則で行全体が容量に載るからである。出口は書き込んだ経路の言葉で示す。CLI からは `mashu` のコマンド、MCP からは `memory_change_propose`（retire）や `memory_redeliver` の tool 名である。
+Rejection messages report the room available before the attempted write. When adding to `always` is rejected, the message also shows how much `always` budget moving to a topic would consume: the incremental heading cost for each existing global topic (only the rule-count change for a non-empty topic, or the full heading line for an empty topic) and how to estimate one heading line for a new topic. When adding to a topic is rejected because of its heading line, the message prints the full heading line and its token count, because an empty topic emits no heading until its first rule puts the whole line onto the budget. Suggested remedies match the caller's interface: `mashu` CLI commands for CLI callers, and MCP tool names such as `memory_change_propose` (retire) or `memory_redeliver` for MCP callers.
 
-**topic（5 節）の見出しの行も、push される量として数える。**Project を持たない topic の行は全セッションに届くので `always` の容量に、Project を持つ topic の行はその Project に数える。行を数えるのは、その topic に active な規則が 1 件以上あるあいだだけである。topic の本文は bootstrap に載らないので容量を使わない。ただし読んだときに一度に届く量なので、topic ごとに上限（既定 800 token、`topic_capacity`）を置く。特定の作業でしか効かない規則は、project でも always でも topic へ移すことで容量を空けられる（`mashu deliver <id> topic --topic <name>`）。
+**Topic heading lines (Section 5) also count as pushed volume.** Headings for topics without a Project reach every session and count toward `always`. Headings for topics with a Project count toward that Project. A heading counts only while the topic has at least one active rule. Topic bodies are not in bootstrap and do not count toward startup capacity, though because a topic is delivered all at once when read, each topic has its own cap (`topic_capacity`, default 800 tokens). Moving rules that matter only during specific tasks from `always` or `project` into a topic frees startup capacity (`mashu deliver <id> topic --topic <name>`).
 
-### 4.3 retire
+### 4.3 Retire
 
-- retire の理由は必須で、理由の再入力は要求しない。状態は `active` / `retired` のまま保ち、どの経路で retire されたかを `retirement_kind` に記録する。
+- A retirement reason is required, without prompting for re-entry. Status remains `active` or `retired`, while `retirement_kind` records how it was retired.
 
-| retirement_kind | 記録する経路 | 類似内容の再登場時 |
+| `retirement_kind` | Path that records it | When similar content reappears |
 |---|---|---|
-| `withdrawn` | 人が理由を添えて retire した（誤りだった、前提や適用条件が終わった） | 理由を conflict として示し、採用にはそれを踏まえた明示指示が要る |
-| `superseded` | replace が後継 Memory を採用した | 後継 ID を示し、重複・矛盾を確認する |
-| `relocated` | Temporary Context への変換、またはその移動を指す提案 | 移動先の種類と ID を示し、再候補化は妨げない |
-| `legacy` | 旧データで分類されていない | 旧理由を conflict として示す。自由文から自動分類しない |
+| `withdrawn` | A person retired it with a reason (wrong, or premise/scope no longer applies) | Shown as a conflict with its reason, requiring an explicit instruction addressing it to re-admit |
+| `superseded` | `replace` admitted a successor Memory | Shows the successor ID to check for duplication or contradiction |
+| `relocated` | Converted to Temporary Context, or a proposal pointing to that relocation | Shows destination kind and ID without blocking candidate creation |
+| `legacy` | Unclassified older data | Shown as a conflict with the old reason. Never auto-classified from free text |
 
-- 人は種別を選ばない。「誤りだった」と「もう要らない」を分けると、似た規則が戻ってきたときに止めるかどうかを retire のたびに選ばせることになり、どちらを選ぶべきか判断しにくい。人が retire した規則は、エージェントが黙って書き戻せないよう、どちらも理由を見せて確認を求める側にそろえる。superseded と relocated は、後継や移動先へのリンクを運ぶために残し、それを作る操作だけが記録する。
+- Users do not choose a retirement kind manually. Separating "was wrong" from "no longer needed" would force a choice on every retirement about whether to block re-entry, which is hard to judge reliably. Every human retirement uses the same path that shows the reason and asks confirmation so agents cannot quietly re-add retired rules. `superseded` and `relocated` exist to carry links to successors or destinations and are recorded only by the operations that create them.
+- `superseded` stores the successor Memory ID, and `relocated` stores the destination kind and ID. Self-references, cycles, and nonexistent targets are rejected.
+- Neither bootstrap nor similarity matching returns the wording of retired Memory. Explicit `memory_get` and management screens return wording, revisions, evidence, retired status, reason, and successor or relocation target together.
+- Restoring passes the usual wording, capacity, duplicate, and conflict checks. Restoring a `withdrawn` or `legacy` Memory records an explicit instruction and reason overriding the retirement while keeping past retirement events. Users can restore directly via `mashu restore`, `o` in the TUI retired list, or Restore in the desktop app. The entered reason serves as the override reason, and `user_direct` is recorded on the restore event.
+- `replace` admits the successor and retires the old Memory in one transaction. Capacity is checked against the post-change active set, preserving the original active set on failure.
+- Converting to Temporary Context records `relocated` and the destination. Converting back acts only on that relocated entry and never overwrites unrelated `withdrawn` or `legacy` reasons. If the wording hits such conflicts, it shows their reasons and asks for ID confirmation like any other direct write.
+- Retiring from the CLI, TUI, or desktop app takes only a reason and records `withdrawn`. `legacy` exists only for historical rows and is never used for new retirements.
+- Agent proposal details display target wording, kind, entered reason, evidence, successor, and conflicts side by side. The user's apply action itself serves as `user_direct` approval without adding a second confirmation prompt.
+- Mashu has no review due dates or stale-item lists. When total active Memory stays within budget, the user sees bootstrap contents routinely and notices outdated rules directly. If total active Memory grows too large to review by eye, the budget is set too high.
 
-- `superseded` は後継 Memory ID を、`relocated` は移動先の種類と ID を保存する。自己参照、循環、存在しない参照は拒否する。
-- bootstrap と類似照合結果は retire された Memory の本文を返さない。明示的な `memory_get` と管理画面では、本文・revision・evidence と retired 状態・理由・後継または移動先をまとめて返す。
-- 復帰は通常の本文・容量・重複・conflict 検査を通す。withdrawn / legacy の復帰には、retire の判断を覆す明示指示と理由を記録し、過去の retire の event は残す。User は `mashu restore`、TUI の retired 一覧の `o`、デスクトップアプリの「復元」から直接復帰できる。そのとき入力した理由が覆す理由で、承認の出所は `user_direct` として restore の event に残る。
-- `replace` は一つの transaction で後継の採用と旧 Memory の retire を行う。容量は完了後の active 集合に対して判定し、失敗時は元の active 集合を保つ。
-- Temporary Context への変換は `relocated` と移動先を記録する。逆変換はその移動済み行だけを扱い、無関係な withdrawn / legacy の理由を一括上書きしない。本文がそれらに当たるときは、ほかの直接操作と同じく理由を見せて対象 ID の確認を求める。
-- CLI、TUI、デスクトップアプリの retire は理由だけを取り、`withdrawn` を記録する。`legacy` は既存データのためのもので、新しい retire には使わない。
-- agent による提案の詳細には対象本文・種別・入力済み理由・根拠・後継・conflict を並べる。User の適用キー自体が `user_direct` の承認であり、同じ確認は重ねない。
-- 点検期日と、期限切れの項目の一覧は持たない。Active な Memory の総量が容量内なら、User は bootstrap の内容を日常的に目にしており、事実と合わなくなった行に気づいて点検するのは人自身である。この前提が破れた（Active な Memory の総量が目視で追えない規模になった）なら、それは容量の設定が誤っている
+## 5. Delivery
 
-## 5. 配信
+At session start, Mashu delivers rule bodies or topic headings according to delivery scope. There is no agent-facing search. Users can search all Memory from the CLI or TUI. Topics bound to an action also display their rules right before matching operations (Section 5.2).
 
-セッション開始時に、以下の配信先に応じて規則の本文または見出しを配信する。agent 向けの検索機能は無い。User は CLI / TUI から Memory 全体を検索できる。action を指定した topic は、該当する操作の直前にも規則を表示する（5.2 節）。
-
-| delivery | 誰に届くか | いつ届くか | 対象とする問題 | 例 |
+| `delivery` | Who receives it | When | Problem it addresses | Example |
 |---|---|---|---|---|
-| `always` | 全セッション | 開始時（bootstrap） | どの作業でも破ると損害が出る規律の不達 | 検証の証拠なしに完了と言わない |
-| `project` | 選んだ Project のどれかに route が当たるセッション | 開始時（bootstrap） | 無関係な領域の規則が `always` の規則を希釈する | 特定の計算機環境の接続規律、特定ソフトの落とし穴 |
-| `topic:<name>` | 見出しは topic の Project が当たるセッション（Project が無ければ全セッション）、本文はその作業に入ったセッション | 見出しは開始時（bootstrap）、本文は作業に入るとき（`memory_list(topic=...)`） | 一部の作業でしか要らない規則が、その作業をしない大半のセッションで配信の容量を使う | 特定プロジェクトの難易度較正の規律、音声処理の落とし穴 |
+| `always` | Every session | Session start (bootstrap) | Rules whose omission causes harm in any task | Never claim completion without verification evidence |
+| `project` | Sessions whose route matches any selected Project | Session start (bootstrap) | Unrelated domain rules diluting `always` rules | Connection rules for a specific compute cluster, pitfalls of a specific tool |
+| `topic:<name>` | Headings in sessions matching the topic's Project (or all sessions if none). Body in sessions entering that work | Headings at start (bootstrap). Body when starting that work (`memory_list(topic=...)`) | Rules needed only for specialized work consuming startup budget in most sessions | Difficulty calibration rules for one project, audio processing pitfalls |
 
-project は対象のディレクトリ、topic は対象の作業を指定する。特定操作の直前に規則を表示する場合は、topic に action を指定する。
+`project` selects the target directory, and `topic` selects the target kind of work. Bind an `action` to a topic when rules must appear right before a specific operation.
 
-- 特定の Project のみで使用する規則を `always` に登録すると、その規則を必要としないセッションでも配信量が増加する。
-- セッション開始時に読んだ規則が、数十ターン後に遵守されないことがある。guard は該当する操作の直前に再度提示する。
-- 同じ Project でも作業の種類によって必要な規則は異なる。特定作業に限って使用する規則は topic に登録し、開始時には名前、規則数、発動条件の 1 行のみを配信する。
+- Placing Project-specific rules in `always` inflates delivery for sessions that do not need them.
+- Rules read at session start can be forgotten dozens of turns later. A guard re-presents them immediately before the matching operation.
+- Even inside one Project, different tasks require different rules. Placing task-specific rules in a topic pushes only one line (name, rule count, trigger) at startup.
 
-**project の規則は複数の Project に届けられる。**常時は要らないが、いくつかのリポジトリで効く規則は、一件のまま届く Project を選ぶ。Project ごとに複製すると、同じ文が配信の容量を Project の数だけ使い、改訂も retire も一件ずつになる。規則は所属 Project（`memory.project_id`）を一つ持ち、それ以外の届け先を `memory_project` に持つ。候補・提案・`ledger` の行は所属 Project のみを記録する。届く Project を選ぶのは User の直接操作（`mashu deliver` と `mashu remember` の `--project` の繰り返し、TUI、デスクトップアプリ）である。所属 Project を外すと、残りの最初の Project が所属 Project になる。配信先を always か topic へ移すか、所属 Project を別の Project へ移すと、それ以外の届け先は DB のトリガが外す。所属 Project を保つ本文の改訂・replace の後継・復帰は、それ以外の届け先も保つ。`memory_list(project=...)` は、その Project に届く記憶を返す。
+**A `project` rule can be delivered to multiple Projects.** When a rule applies across several repositories without belonging in `always`, keep a single Memory and select its target Projects. Duplicating per Project multiplies budget usage and forces separate revisions and retirements. Each rule has one owning Project (`memory.project_id`) and any extra targets in `memory_project`. Candidates, proposals, and `ledger` rows record only the owning Project. Extra target Projects are managed through direct user actions (repeating `--project` on `mashu deliver` or `mashu remember`, the TUI, or the desktop app). Removing the owning Project promotes the first remaining Project to owner. Moving delivery to `always` or `topic`, or moving ownership to another Project, clears extra targets via a database trigger. Revising wording, replacing, or restoring while keeping the owning Project preserves extra targets. `memory_list(project=...)` returns all rules reaching that Project.
 
-guard は topic の Project に従う。action を持つ topic が Project を持つ場合、発火はその Project のセッションに限られる。
+Guards respect the topic's Project. When a topic with an action belongs to a Project, it fires only in sessions for that Project.
 
-topic はセッション開始時に見出しと発動条件を配信し、agent が該当する作業の開始時に本文を取得する。Task card と同様、取得する対象をあらかじめ明示するため、agent が検索語を推測する必要が無い（[Project State 仕様](project-state.md) 8 節）。作業が発動条件に該当することを認識できずに本文を取得しなかった場合は、10 節の方法で集計する。
+Topics deliver headings and triggers at startup so the agent fetches the body when starting that work. As with Task cards, declaring fetchable items upfront removes the need for agents to guess search queries (see [Project State Specification](project-state.md), Section 8). When an agent fails to recognize a trigger and leaves a topic unread, Section 10 tracks it.
 
-**topic は原典の場所（`source`）を持てる。**役割を分けると、長い人間の文章は Obsidian の vault が持ち、Mashu は短い規則を push し、行為の前に topic の規則を示し、書き込みを hook の検査で止め、Task を引き継ぎ、外部の原典を指す制御の役割を受け持つ。ところが「X を論じる前に元の Obsidian ノートを開け」という規則は、そのノートがどこにあるかを言わない。source は vault のルートかリポジトリのルートからの相対パスで、`#見出し` を添えてよい。絶対パス・`~` で始まるパス・`..` で外へ出るパスは拒否し、本文と同じく禁止パターンの検査を通す。vault の絶対パスは利用者を特定できる名前を含むので DB には保存せず、環境変数 `MASHU_VAULT_ROOT` だけが持つ。設定されていて source の最初の要素が vault の直下にあれば、source を vault のノートとみなし、`memory_list(topic=...)` は `#` 以降を除いた絶対パス（`source_path`）とそこにファイルがあるか（`source_exists`）を返す。確かめるのは stat だけで、ノートの中身は読まない。中身は agent が `knowledge_read` で求めたときだけ、設定したナレッジの置き場（手元の vault か、`MASHU_DRIVE_FOLDER_ID` のドライブのフォルダ）から読み、DB には写さない。最初の要素で判定するのは、リポジトリ相対の source を vault の中の存在しないノートと取り違えないためである。action を持つ topic が規則を示すときは、規則の後に source の一行を添える（5.2 節）。bootstrap の見出しには source を載せない。見出しは毎回 push される量であり、原典が要るのはその作業に入るときだけだからである。
+**A topic can hold a `source` pointing to its original document.** Long human-written prose lives in an Obsidian vault, while Mashu delivers short rules, shows topic rules before actions, blocks invalid writes via hooks, hands off Tasks, and points to external sources. A rule saying "open the original Obsidian note before discussing X" does not say where that note lives. `source` is a path relative to the vault root or repository root, optionally ending in `#heading`. Absolute paths, paths starting with `~`, and paths escaping with `..` are rejected, and `source` passes the same banned-pattern check as rule text. Because the absolute vault path can contain identifying usernames, it is never saved in the database and lives only in `MASHU_VAULT_ROOT`. When set, if the first path component of `source` exists directly under the vault, Mashu treats `source` as a vault note and `memory_list(topic=...)` returns the absolute `source_path` (without `#...`) and boolean `source_exists`. This runs `stat` only without reading note contents. Contents are read only when an agent calls `knowledge_read`, from the configured knowledge store (the local vault or the Google Drive folder in `MASHU_DRIVE_FOLDER_ID`), and are never copied into the database. Checking the first component avoids mistaking repository-relative sources for missing vault notes. When an action-bound topic fires, a single `Source: ...` line follows the rules (Section 5.2). Bootstrap headings omit `source` because headings are pushed every session while sources are needed only when entering that work.
 
 ### 5.1 session_bootstrap
 
-`session_bootstrap` はセッション開始時に一度呼び出す。MCP server の instructions には、このほか事故報告時の `pain_report`、User が記録を指示した場合の `memory_admit` 等、使用頻度の高い指示を優先して記載する。Claude Code に合わせて 2 KB を上限とし、テストで確認する。引数の詳細（version、承認根拠、`successor_settings` 等）は各 tool の description に記載する。
+Call `session_bootstrap` once at session start. MCP server instructions prioritize high-frequency guidance such as calling `pain_report` on incidents and `memory_admit` on user record instructions. Instructions are capped at 2 KB to match Claude Code and verified by tests. Argument details (such as `version`, approval provenance, and `successor_settings`) live in each tool's description.
 
-MCP の仕様では、instructions を受信したクライアントがその内容をモデルに提示することまでは保証されない。Claude Code は 2 KB を超過した部分を省略する。Codex でも instructions の内容が安定して反映されない場合がある。
+The MCP specification does not guarantee that clients present server instructions to the model. Claude Code truncates anything past 2 KB, and Codex does not always apply instructions reliably.
 
-`pain_report` の実行漏れは事故の検出率に影響する。`session_bootstrap` が実行されない場合は、規則自体が配信されず、agent は未配信の規則の存在を確認できない。
+Skipping `pain_report` lowers incident detection. Skipping `session_bootstrap` leaves rules undelivered while the agent has no way to see what was missed.
 
-このため、以下の二つの方法を併用する。
+Mashu uses a hook and a fallback instruction to deliver rules at startup.
 
-1. SessionStart hook（`startup` / `resume` / `compact`）で `mashu bootstrap` の出力を配信する。`compact` では session_id が変わらず、開始時の配信内容や作業中に参照した規則が要約から欠落することがある。このため、当該セッションで `memory_list` により参照した topic と guard が提示した topic を transcript から抽出し、`mashu bootstrap --topic` で再配信する。抽出対象は tool の呼び出しと hook の出力に限定し、会話や要約中の引用は除外する。`--topic` 付きの実行に失敗した場合、開始時の内容のみを再配信する。
-2. hook から配信されなかった場合に備え、指示ファイルに以下の 2 行を記載する。「Mashu MCP が接続されていればセッション開始時に一度 `session_bootstrap` を呼ぶ。SessionStart フックが既に配信していれば不要」。
+1. The SessionStart hook (`startup`, `resume`, `compact`) delivers `mashu bootstrap` output. During `compact`, `session_id` stays unchanged while startup content and rules read mid-session can be dropped from the summary. The hook extracts topics read via `memory_list` and topics presented by guards from the transcript and re-delivers them via `mashu bootstrap --topic`. Extraction looks only at tool calls and hook outputs, ignoring mentions inside conversation text or summaries. If running with `--topic` fails, the hook falls back to re-delivering startup contents alone.
+2. In case the hook did not run, instruction files include this reminder. "In sessions connected to Mashu MCP, call `session_bootstrap` once at startup. Skip if the SessionStart hook has already delivered it."
 
-hook が失敗した場合は何も出力せずに終了する。この場合、agent は指示ファイルに従って `session_bootstrap` を実行する。事故報告や候補作成の指示は MCP server の instructions に記載する。
+If the hook fails, it exits silently so the agent falls back to calling `session_bootstrap` per the instruction file. Incident reporting and candidate guidance remain in MCP server instructions.
 
 <details>
-<summary>migration が未適用の場合の配信範囲</summary>
+<summary>Delivery scope when migrations are pending</summary>
 
-未適用の migration がある場合、bootstrap はその旨を通知し、既存のテーブルと列から取得できる情報を配信する。
+When migrations are pending, bootstrap reports them and delivers what it can read from the existing tables and columns.
 
-- 0025 より前の DB では Project のテーブル名と列名が異なるため、未適用の migration のみを返す。
-- `memory_project` が無い場合、所属 Project のみに配信する。
-- topic のテーブルが無い場合、見出しは空欄とする。action 列のみが無い場合、見出しは配信し、guard は何も返さない。
+- On databases older than migration 0025, Project table and column names differ, so bootstrap returns only the pending-migration notice.
+- If `memory_project` does not exist yet, rules are delivered only to their owning Project.
+- If the topic table does not exist, headings are empty. If only the `action` column is missing, headings are delivered and `guard` returns nothing.
 
 </details>
 
-配信内容は以下のとおりである。
+The bootstrap response contains the following information.
 
-- delivery = `always` の記憶（全文）
-- 現在 Project に届く記憶（全文）。所属 Project がほかでも、届け先に現在 Project を含む記憶はここに入る。Project は route（cwd 対応表）か引数で決まる
-- このセッションに見える topic の見出し（名前・規則数・発動条件）。Project を持たない topic と現在 Project の topic が見え、active な規則を持たない topic は載らない。本文は載らない
-- active な Task の card（`docs/project-state.md` 8 節。各行に最終確認日時が本文として付く。dormant / closed は載らない）
-- 有効な Temporary Context
-- pending の候補件数（1 件でもあれば一行で知らせる）
-- compaction の後だけ、圧縮の前にそのセッションが読んだか guard に示された topic の規則（全文。名前、action、source を添える）。見えない Project の topic、archive された topic、active な規則の無い topic は飛ばす
+- `delivery = 'always'` Memory (full text)
+- Memory reaching the current Project (full text), including rules owned by another Project that also target the current Project. Project is determined from `route` (cwd mapping) or an explicit argument
+- Headings of topics visible to the session (name, rule count, trigger): global topics and current-Project topics that have at least one active rule. Bodies are omitted
+- Active Task cards (see [Project State Specification](project-state.md), Section 8, each including its last verified timestamp. Dormant and closed Tasks are excluded)
+- Active Temporary Context
+- Pending candidate count (one-line notice if at least 1)
+- After compaction only, full rules of topics the session read or had shown by a guard before compaction (including name, action, and source), skipping topics outside visible Projects, archived topics, and topics without active rules
 
-これで全部である。
+Nothing else is delivered.
 
-### 5.2 guard（topic の action）
+### 5.2 guard (topic action)
 
-guard は action を指定した topic である。通常の topic と同じく作業の種類で規則を限定するため、delivery は共通とし、見出しや一覧も同じものを利用する。
+A guard is a topic with an `action` set. Because it scopes rules by kind of work just like any other topic, it shares delivery, headings, and listing with regular topics.
 
-- topic は action を一つ持てる（例 `delegate`）。PreToolUse フックが tool call を action に対応づけ（Agent / Task / SendMessage は組み込みで `delegate`、それ以外はインストールごとの設定）、`mashu guard <action>` でその action に結びついた topic の active な規則を読み、呼び出しの `additionalContext` として足す。呼び出しは止めない。委譲のたびに止まる手間が、規則で防げる損より大きいからである。文面は topic の名前を示し、topic に source（5 節）があれば規則の後に `Source: ...` の一行を添える。フックは `mashu guard --json` の各行の本文を一行ずつ並べるので、source は memory を持たない最後の行として返す
-- 一つの action に結びつく open な topic は一つだけで、DB の部分 unique index が保証する。デスクトップアプリでは topic の作成・編集のどちらでも設定できる
-- action を持つ topic も、見出しは他の topic と同じく bootstrap に載る。作業に入るときに読まれる経路はそのまま残り、guard はその上に重なる
-- 発火は 1 セッションにつき行為ごとに一度（compaction のたびに改めて一度）。ただし、直前の compaction の再配信（5.1 節）がその action の topic の規則を既に運んでいれば、その世代では発火しない。同じ規則を二度見せないためである。発火は topic の ID とともに event_log に残る
-- `guard_followed` の event は、呼び出しを止めていた hook が書いた既存の行だけがある。拒否の次の最初の呼び出しが同じ tool_input だったか、変えたかの記録で、`mashu status` の変わった割合はそこから出る
-- Mashu の DB に届かないときは通す。接続できないことは、いま下そうとしている判断についての証拠ではない
+- A topic may hold one action (such as `delegate`). The PreToolUse hook maps tool calls to actions (`Agent`, `Task`, and `SendMessage` map to built-in `delegate`, while others come from per-install config), runs `mashu guard <action>` to fetch active rules for the topic bound to that action, and attaches them as `additionalContext` on the call. It does not block the call, because halting every delegation costs more than the harm the rules prevent. The output names the topic and appends a `Source: ...` line after the rules if the topic has a `source` (Section 5). Because the hook prints each row's text from `mashu guard --json` on its own line, the source is returned as a final line with no memory ID.
+- At most one open topic may bind to any given action, enforced by a partial unique index in the database. In the desktop app, action can be set when creating or editing a topic.
+- Action-bound topics still appear as headings in bootstrap just like other topics. Reading them upon entering work remains available, with the guard layered on top.
+- A guard fires once per action per session (and once again after each compaction). If post-compaction re-delivery (Section 5.1) already delivered that action's topic rules, the guard does not fire again in that compaction generation so the same rules are not shown twice. Each firing is logged in `event_log` with the topic ID.
+- `guard_followed` events exist only as historical rows written by an earlier blocking hook. They recorded whether the next call after a block kept or changed `tool_input`, which drives the changed-call ratio in `mashu status`.
+- If Mashu's database is unreachable, the hook allows the call through. An unreachable database is not evidence against the action being taken.
 
-bootstrap はセッション開始時に、guard は該当する操作の直前に規則を配信する。
+Bootstrap delivers rules at session start, and guards deliver rules right before matching operations.
 
 ## 6. Temporary Context
 
-メンテナンス期間や利用枠のリセット時刻等、有効期限の明らかな条件は Temporary Context に登録する。review と廃止操作は不要で、期限に達すると失効する。有効期間は最長 14 日とし、それを超えて適用する規則は通常の Memory と同様に根拠を確認する。
+Conditions with a clear end time, such as maintenance windows or quota reset times, go into Temporary Context. They require no review or manual retirement and expire automatically. Maximum duration is 14 days. Rules needed longer than that require normal Memory evidence.
 
-Temporary Context は User だけが CLI / TUI / デスクトップアプリから作る。agent が書く経路は無い。project 規則と同じく、全セッション（`project_id IS NULL`）または複数の Project（`temporary_context.project_id` と `temporary_context_project`）へ届けられ、それぞれの Project の Temporary 容量に数える。期限の変更は変更時点から 14 日以内の範囲で行える。開始時点で expiry を指定した条件は、期限到来時に追加承認なしで配信対象から外れる。Memory 専用の expiry や汎用条件 engine は作らない。
+Only the user creates Temporary Context, via the CLI, TUI, or desktop app. Agents have no write path. Like `project` rules, entries can target every session (`project_id IS NULL`) or multiple Projects (`temporary_context.project_id` and `temporary_context_project`), counting toward each target Project's Temporary budget. Expiry can be edited within 14 days from the time of edit. Conditions given an expiry at creation drop out of delivery automatically on expiry without extra approval. Mashu does not add expiry to Memory or build a general condition engine.
 
-Memories TUI の `c` とデスクトップアプリは、active な Memory と Temporary Context を相互変換する。Memory からの変換では期限を必須とし、元の Memory を `relocated` として移動先 ID とともに記録してから、本文と Project（複数 Project を含む）を保った Temporary Context を作る。デスクトップアプリでは変換先 Project や本文を選び直せ、topic Memory も配信先を指定して変換できる。逆変換では Temporary Context をその時点で終了し、指定した本文の active Memory を作る（デスクトップアプリでは配信先・topic・理由も選べる）。無関係な withdrawn / legacy conflict は上書きせず、容量の判定が拒否した場合は元の行を有効なまま残す。TUI の無指定変換では、topic は発動条件を移せないため対象外とする。
+Pressing `c` in the Memories TUI or using the desktop app converts between active Memory and Temporary Context in either direction. Converting from Memory requires an expiry, retires the original Memory as `relocated` with the destination ID, and creates a Temporary Context keeping its wording and Projects (including multiple Projects). The desktop app also allows changing target Projects or wording and converting `topic` Memory by choosing a delivery scope. Converting back ends the Temporary Context immediately and creates an active Memory with the chosen wording (and chosen delivery, topic, and reason in the desktop app). Unrelated `withdrawn` or `legacy` conflicts are never overwritten, and if capacity checks reject the conversion, the original entry remains active. The TUI's one-key conversion excludes `topic` Memory because its trigger cannot be carried over.
 
-同じ画面の `r` は、選んだ Temporary Context を確認のうえその時点で終了する。誤って登録した条件を、期限まで配信させ続けないためである。行は削除せず、期限到来と同じく `expires_at` を現在時刻にして配信対象から外し、`temporary_ended` の event を残す。
+Pressing `r` on the same screen ends a selected Temporary Context immediately after confirmation, preventing mistakenly added notes from continuing to be delivered until expiry. Rows are not deleted: `expires_at` is set to the current timestamp just as on natural expiry, and a `temporary_ended` event is logged.
 
-## 7. インターフェース
+## 7. Interfaces
 
-### 7.1 Memory 関連 MCP Tool
+### 7.1 Memory MCP tools
 
 <details>
-<summary>Memory 関連 MCP Tool 一覧（11 件）</summary>
+<summary>Memory MCP tools (11)</summary>
 
-| Tool | 役割 |
+| Tool | Purpose |
 |---|---|
-| `session_bootstrap` | 5.1 節の内容を返す。セッション開始時に一度 |
-| `pain_report` | incident を `ledger` へ記録し、類似の `ledger` の行・tombstone・active な記憶を返す。候補を生成する。`rule` の `prevention` は候補の本文になるので本文の上限（既定 120 字）までとし、理由や経緯は `what` に書く。incident は誤った作業が実際に出たことに限る。届いていた規則が守られなかったときは `violated_memory_id` でその active Memory を指す（3 節の照合 0）。Task の state や ruling にあったときは `ignored_task_id`、指示ファイルや skill にあったときは `ignored_source` で指し、候補を作らない |
-| `memory_list` | 指定 Project に届く active な記憶を列挙する。`always`（または `global`）は全セッションへ push される記憶を返す。`topic` を渡すと、その topic の発動条件・source（vault のノートなら `source_path` と `source_exists`）と規則の本文を返し、読んだことをセッション単位で event_log に残す |
-| `memory_get` | 指定した Memory の本文、revision、evidence、retire の情報を返す。retire された Memory の本文は明示取得でのみ読む |
-| `memory_nominate` | agent 自身の replace 提案の後継を pending 候補として作るだけで採用しない。kind = `proposed` で記録し、他の候補に合流しない。本文は上限（既定 120 字）までで、理由は `why` に渡す |
-| `memory_admit` | エージェントの承認がオフなら、指示の原文つきの候補を作るだけで採用しない。オンなら承認根拠を必須にして採用する。本文を渡すと候補の作成と採用を 1 回で行い（本文は 120 字まで、理由は `why`）、合流した既存候補や未対応の withdrawn / legacy conflict があれば採用せず候補を返す。候補 ID で採用するときは読み取った nomination version を必須にする。まだ無い topic は発動条件つき（原典を指すなら `topic_source` も）で指定すると記憶とともに作る。実行者 agent と `user_instruction` の出所を別に保存し、request replay には初回応答を返す |
-| `memory_change_propose` | agent 自身の retire / replace / restore / redeliver 案を作成・更新する。redeliver は本文を変えずに配信条件だけを変え、まだ無い topic を名前と発動条件つきで指定すると適用時にその topic を作る。replace は後継 nomination version と配信条件を固定する |
-| `memory_change_apply` | proposal version、対象 revision、conflict、承認根拠、request ID を照合して一度だけ適用する。エージェントの承認がオフなら replace の提案は適用しない |
-| `memory_redeliver` | User が指示した配信条件の変更を、redeliver 案の作成と適用まで一つの transaction で行う。Project は一つだけ取り、所属 Project が変わらなければほかの届け先を保つ。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
-| `memory_change_instructed` | User が指示した retire / replace / restore を、案の作成と適用まで一つの transaction で行う。replace の後継候補もその場で作る。エージェントの承認がオフなら replace は案の作成で止め、User が review で適用する。指示の引用と会話参照を evidence にし、request replay には初回応答を返す |
-| `memory_change_withdraw` | 不要になった pending Memory change を理由つきで取り下げる。User の指示で queue された replace（後継の kind が `user_explicit`）は取り下げられない |
+| `session_bootstrap` | Returns the contents in Section 5.1. Called once at session start |
+| `pain_report` | Records an incident in `ledger` and returns matching `ledger` rows, tombstones, and active Memory. Creates a candidate when applicable. For `prevention_kind='rule'`, `prevention` becomes the candidate wording and is capped at the wording limit (default 120 characters), with rationale and context placed in `what`. Incidents are limited to cases where wrong work actually occurred. When a delivered rule was not followed, name that active Memory in `violated_memory_id` (Section 3, step 0). When the knowledge already lived in a Task's state or rulings, pass `ignored_task_id`, or pass `ignored_source` for an instruction file or skill, creating no candidate |
+| `memory_list` | Lists active Memory reaching a given Project. `always` (or `global`) returns rules pushed to all sessions. Passing `topic` returns that topic's trigger, `source` (plus `source_path` and `source_exists` for vault notes), and rule texts, and logs the read per session in `event_log` |
+| `memory_get` | Returns wording, revisions, evidence, and retirement details for a given Memory. Retired Memory wording is readable only via explicit lookup |
+| `memory_nominate` | Creates a pending successor candidate for an agent's own `replace` proposal without admitting it. Recorded with `kind = 'proposed'` and never merged into other candidates. Wording is capped at the limit (default 120 characters), with rationale in `why` |
+| `memory_admit` | When Agent approval is off, creates a candidate with the quoted instruction without admitting it. When on, requires approval provenance to admit. Given wording (up to 120 characters, rationale in `why`), creates and admits in one call, stopping and returning the candidate if it merged into an existing candidate or hit unresolved `withdrawn` or `legacy` conflicts. Admitting by candidate ID requires the read nomination `version`. Specifying a new topic with a trigger (and optional `topic_source`) creates the topic alongside the Memory. Stores actor agent separately from `user_instruction` provenance, and returns the original response on request replay |
+| `memory_change_propose` | Creates or updates an agent-initiated `retire`, `replace`, `restore`, or `redeliver` proposal. `redeliver` changes delivery without altering wording, creating a new topic at apply time when given name and trigger. `replace` pins the successor nomination `version` and delivery settings |
+| `memory_change_apply` | Verifies proposal `version`, target revision, conflicts, approval provenance, and request ID to apply once. Refuses to apply `replace` proposals when Agent approval is off |
+| `memory_redeliver` | Creates and applies a user-instructed delivery change in one transaction. Takes a single Project and preserves extra target Projects if the owning Project stays unchanged. Records the instruction quote and conversation reference as evidence, and returns the original response on request replay |
+| `memory_change_instructed` | Creates and applies a user-instructed `retire`, `replace`, or `restore` in one transaction, including creating the successor candidate for `replace`. When Agent approval is off, stops after creating the `replace` proposal so the user applies it in review. Records the instruction quote and conversation reference as evidence, and returns the original response on request replay |
+| `memory_change_withdraw` | Withdraws a pending Memory change that is no longer needed, with a reason. Cannot withdraw a `replace` queued under a user instruction (where the successor's kind is `user_explicit`) |
 
 </details>
 
-Project State 系 Tool は `docs/project-state.md` 12.1 節に記す。
+Project State tools are documented in [Project State Specification](project-state.md), Section 12.1.
 
 ### 7.2 CLI
 
 <details>
-<summary>CLI コマンド一覧（20 件）</summary>
+<summary>CLI commands (20)</summary>
 
-| コマンド | 内容 |
+| Command | Purpose |
 |---|---|
-| `mashu` | 人向け dashboard。Attention / Memories / Work / Settings & health を開く |
-| `mashu gui` | 読み取り専用の一覧ページを 127.0.0.1 で配信する。書き込みの経路を持たない |
-| `mashu desktop-backend` | デスクトップアプリの子プロセス。標準入出力の JSON 一行ずつで、TUI と同じ人の操作と状態の照会に答える。アプリが付ける `MASHU_DESKTOP_APP=1` が無ければ、エージェントの承認をオンにする要求を拒否する |
-| `mashu status` | Active な Memory の総量と容量の使用量（`always` の規則が使う量と、最も重い開き方の二つ）、pending 件数、`ledger` の直近、配信失敗の疑い件数とその経路別の内訳（push された規則、読まれなかった topic、読まれた topic、guard、不明）、action を持つ topic ごとの直近 30 日の発火回数、記録された次の呼び出しの件数と、そのうち変わった割合 |
-| `mashu review` / `mashu review --changes` | nomination または Memory change proposal を読み、編集・適用・却下・取り下げ |
-| `mashu remember <body>` | User 明示。CLI で即時 active にする経路。本文は 120 字までで、理由は `--why` で evidence に残す。withdrawn / legacy conflict は理由を表示して個別 ID を確認する。`--until` を渡すと Temporary Context を作る |
-| `mashu retire <id> --reason <r>` | retire。理由が必須で、`withdrawn` を記録する。似た規則があとで来ると、この理由を見せて確認を求める |
-| `mashu restore <id> --reason <r>` | retire された Memory を User の直接操作で復帰する。理由が必須で、retire の記録は履歴に残る。復帰する本文が withdrawn / legacy の Memory と衝突すれば、理由を示して確認する（`--force` で確認済みとして進める） |
-| `mashu revise <id>` | 本文の改訂（User のみ） |
-| `mashu show <id>` | 記憶・候補・`ledger` の行・Memory change proposal を 1 件、根拠と履歴つきで表示 |
-| `mashu memories` | 記憶の一覧。既定は active、`--retired` で retire された Memory とその理由 |
-| `mashu pain` | incident の手動記録（CLI から）。`--violated <id>` は守られなかった active Memory を、`--ignored-task <id>` は使われなかった state の Task を、`--ignored-source <file>` は使われなかった指示ファイルや skill を指す |
-| `mashu ledger` | `ledger` の閲覧 |
-| `mashu guard <action>` | guard の照会。action に結びついた topic の規則を表示し、規則があれば終了コード 2 を返す。PreToolUse フックが読み、呼び出しの文脈に足す。`--outcome same\|changed --topic <name>` は `guard_followed` を書く口で、今のフックは呼ばない |
-| `mashu approval [on\|off]` | エージェントの承認の表示と切り替え（User のみ）。オンにするには端末での確認が要る |
-| `mashu deliver <id> <delivery>` | delivery の変更。topic へは `--topic <name>` で移す。project へは届く Project ごとに `--project <name>` を繰り返し、挙げなかった Project には届かなくなる |
-| `mashu topic` | topic の一覧・作成・編集・削除（User のみ）。active な規則が無い topic だけを消せる。一度も使われていなければ削除し、retire された規則や提案が参照していれば archive する。`mashu topic show <name>` で規則の本文を読む。`--edit <name> --action <act>` で action に結びつけ、`--no-action` で外す。一覧と show は結びついた action を `before: <act>` と示す。`--source <path>`（`--add` / `--edit`）で原典を指し、`--source -` で外す |
-| `mashu project` / `mashu folder` | Project の一覧と cwd 対応表（User のみ作成）。`mashu project --remove <name>` は、active な記憶・route・open な Task・未完了の topic・有効な Temporary Context・pending の候補や提案が残る Project を、残っているものを示して拒否する。一度も使われていなければ削除し、過去の記録が参照していれば archive する。archive した Project は一覧から外れ、名前は再利用できない |
-| `mashu bootstrap` | push される内容と token を表示 |
-| `mashu admin migrate` | migration 実行 |
+| `mashu` | Interactive dashboard for humans with Attention, Memories, Work, and Settings & health views |
+| `mashu gui` | Serves a read-only overview on `127.0.0.1` with no write paths |
+| `mashu desktop-backend` | Child process for the desktop app. Speaks line-delimited JSON over stdin/stdout for the same human actions and queries as the TUI. Without `MASHU_DESKTOP_APP=1` set by the app, refuses requests to enable Agent approval |
+| `mashu status` | Shows total active Memory and budget usage (`always` usage and heaviest Project), pending counts, recent `ledger` entries, suspected delivery failure counts broken down by route (pushed rule, unread topic, read topic, guard, unknown), per-topic guard firing counts over the last 30 days, and recorded next-call counts with the changed ratio |
+| `mashu review` / `mashu review --changes` | Read, edit, apply, decline, or withdraw nominations and Memory change proposals |
+| `mashu remember <body>` | Explicit user entry that becomes active immediately via CLI. Wording is capped at 120 characters, with rationale saved in evidence via `--why`. For `withdrawn` or `legacy` conflicts, shows reasons and requires confirming each ID. Passing `--until` creates a Temporary Context |
+| `mashu retire <id> --reason <r>` | Retires a Memory. Reason is required and `withdrawn` is recorded. If a similar rule later appears, this reason is shown for confirmation |
+| `mashu restore <id> --reason <r>` | Restores a retired Memory directly as a user action. Reason is required, and the retirement stays in history. If restored wording conflicts with `withdrawn` or `legacy` Memory, shows reasons and asks confirmation (`--force` confirms) |
+| `mashu revise <id>` | Revises wording (user only) |
+| `mashu show <id>` | Displays one Memory, candidate, `ledger` row, or Memory change proposal with evidence and history |
+| `mashu memories` | Lists Memory. Defaults to active, with `--retired` showing retired rules and reasons |
+| `mashu pain` | Manual incident recording from CLI. `--violated <id>` names an active Memory not followed, `--ignored-task <id>` names a Task whose state was unused, and `--ignored-source <file>` names an unused instruction file or skill |
+| `mashu ledger` | Browse `ledger` |
+| `mashu guard <action>` | Guard lookup. Prints rules for the topic bound to `action` and exits with code 2 if rules exist. Invoked by the PreToolUse hook to attach context. `--outcome same\|changed --topic <name>` records `guard_followed` and is not called by the current hook |
+| `mashu approval [on\|off]` | Show or toggle Agent approval (user only). Turning on requires terminal confirmation |
+| `mashu deliver <id> <delivery>` | Change delivery scope. Move to a topic with `--topic <name>`. For `project`, repeat `--project <name>` for every target Project (omitted Projects stop receiving it) |
+| `mashu topic` | List, create, edit, and remove topics (user only). Only topics without active rules can be removed: unused topics are deleted, while topics referenced by retired rules or proposals are archived. `mashu topic show <name>` prints rule wording. `--edit <name> --action <act>` binds an action and `--no-action` clears it (lists and show display `before: <act>`). `--source <path>` (`--add` / `--edit`) sets a source and `--source -` clears it |
+| `mashu project` / `mashu folder` | List and manage Projects and cwd mappings (user creates only). `mashu project --remove <name>` rejects Projects still referenced by active Memory, routes, open Tasks, open topics, active Temporary Context, or pending candidates/proposals, listing what remains. Unused Projects are deleted, and Projects referenced by historical records are archived (hidden from lists, name cannot be reused) |
+| `mashu bootstrap` | Print startup delivery contents and token counts |
+| `mashu admin migrate` | Apply database migrations |
 
 </details>
 
-User の決定にあたるコマンド（`remember`、`retire`、`restore`、`revise`、`deliver`、`review` の `--admit`・`--decline`・`--apply-change`・`--decline-change`、`task close`、`task reopen`）は、標準入力と標準出力が端末でなければ拒否する。`review --withdraw-change` は端末が無くても使えるが、そのときは User の指示で queue された replace を取り下げられない。agent が自分のシェルから User の決定を代わりに実行しないための制限で、意図して端末を用意すれば越えられる。
+Commands representing user decisions (`remember`, `retire`, `restore`, `revise`, `deliver`, `review` with `--admit`, `--decline`, `--apply-change`, or `--decline-change`, `task close`, and `task reopen`) fail unless both stdin and stdout are attached to a terminal. `review --withdraw-change` runs without a terminal, except it refuses to withdraw a `replace` queued under a user instruction. This prevents agents from executing user decisions from their own shell, while remaining bypassable if a terminal is intentionally allocated.
 
-Review UI は nomination と Memory change proposal の一覧・個別画面を持つ。Memory change の詳細では対象本文、対象 revision、retire の種別、入力済み理由、evidence、conflict、後継または移動先を同時に読める。理由は編集して proposal version を更新できる。`y` で適用し、そのキー操作自体が直接承認になるため二度目の確認は挟まない。withdrawn / legacy の conflict を持つ項目は、最後のページまで表示するまで `y` を受け付けない。理由がどのページに載るかは本文の長さで変わるからである。対象 revision や conflict が表示後に変わっていれば適用を止め、先頭ページに戻して新しい情報を再読させる。容量の判定などで store が拒んだときは、決定にならず同じ proposal に留まり、拒否の文面がその場に出る。
+The Review UI provides list and detail screens for nominations and Memory change proposals. The Memory change detail screen displays target wording, target revision, retirement kind, entered reason, evidence, conflicts, and successor or relocation target together. Editing the reason advances the proposal `version`. Pressing `y` applies directly and serves as `user_direct` approval without a second confirmation. Items with `withdrawn` or `legacy` conflicts reject `y` until the last page has been viewed, because which page shows the reasons depends on text length. If the target revision or conflicts changed after display, applying halts and returns to page one so the updated details are read. If the store rejects an action (such as for capacity), no decision is recorded, the screen stays on the proposal, and the rejection message appears inline.
 
-まとめて承認するキーは無い。配信の容量に載せるかどうかは、1 件ずつその根拠を見て決める。決めずに退ける保留（`s`、理由必須）だけは別で、status は pending のまま `deferred_at` と理由を持ち、既定の一覧から外れる。決定ではないので pending の件数も短縮 ID での直接操作も変わらず、`mashu review --all` で一覧に戻る。
+There is no batch-approve key. Whether a rule deserves startup budget is decided one item at a time from its evidence. Postponing (`s`, reason required) is separate: status stays `pending` with `deferred_at` and a reason, hiding it from the default list. Because postponing is not a decision, pending counts and direct short-ID commands remain unchanged, and `mashu review --all` brings postponed items back into the list.
 
-dashboard の Memories では active / retired Memory と未失効の Temporary Context を閲覧・検索する。Memory の詳細には evidence、revision history、retire の種別、後継または移動先を含める。User は direct remember、Memory と Temporary Context の編集、Temporary Context の登録と終了、kind を選んだ retire、delivery / topic の変更を 1 件ずつ実行できる。delivery を選ぶ画面は三つの経路をそれぞれ一行の説明つきで並べ、topic は番号つきの一覧から選ぶか、名前・Project・発動条件を入力してその場で作る。提案 review は Attention と `mashu review --changes` から開ける。
+The Memories view in the dashboard browses and searches active and retired Memory plus unexpired Temporary Context. Memory details include evidence, revision history, retirement kind, and successor or destination. Users can directly remember, edit Memory and Temporary Context, add and end Temporary Context, retire, and change delivery or topic one item at a time. The delivery picker lists all three scopes with one-line descriptions, and topics can be picked from a numbered list or created inline with name, Project, and trigger. Proposal review opens from Attention or `mashu review --changes`.
 
-`mashu gui` は同じ内容をブラウザで見渡す読み取り専用の経路である。Memory、Temporary Context、Task、pending の nomination と Memory change を本文を省略せずに一覧し、Memory と Task には履歴つきの詳細ページがある。書き込みの経路は持たず、GET と HEAD 以外の要求は 405 で拒否し、各ページの transaction は `BEGIN READ ONLY` で始める。localhost に書き込み口があれば、shell を持つ agent が User として承認でき、agent の提案と User の承認の区別（4.1 節）が崩れるからである。待ち受けは 127.0.0.1 に限り、Host header が loopback の名前でない要求も拒否する。
+`mashu gui` offers a read-only browser view of the same data. It lists Memory, Temporary Context, Tasks, pending nominations, and Memory changes without truncating text, with detail pages showing history for Memory and Tasks. It exposes no write routes, rejects non-`GET`/`HEAD` requests with `405`, and begins every page transaction with `BEGIN READ ONLY`. Having a localhost write endpoint would let an agent with shell access approve items as the user, breaking the separation between agent proposals and user approval (Section 4.1). It binds strictly to `127.0.0.1` and rejects requests whose `Host` header is not a loopback address.
 
-デスクトップアプリ（`desktop/`）は TUI と同じ人の操作をすべて窓の中で行う経路で、review 待ち、Memory change proposal、close 提案の増加を OS の通知で知らせる。画面ごとの判断は表示から切り離した関数（`review_actions`、`memory_actions`、`task_actions`、`application`）に置き、TUI とアプリが同じものを呼ぶ。Task の提案の受け入れは表示した提案と state の時刻が今と一致するときだけ通る。Memory change の適用が古い読みで拒まれたときは、現在の target と conflict に対して提案し直して返す。理由の編集は、表示した proposal の version と target の revision が今と一致するときだけ通る。アプリは `mashu desktop-backend` を子プロセスとして起こし、標準入出力でだけ話す。ポートを開かないので、`mashu gui` が避けた localhost の書き込み口はできない。採用は TUI と同じ `review_actions.admit` を通り、表示した version と一致しなければ採用せず最新の候補を返す。conflict の更新はそのときも commit する。要求は開いたままの接続で処理する。画面が同時に出した要求は 1 つの `batch` として届き、すべて読むだけなら最大 4 本の接続で並べて処理する。前に開いた画面は、前回の結果ですぐ描いてから読み直す。接続は既定で書き込みを拒み（`default_transaction_read_only`）、読むだけの要求は transaction を開かずに文ごとに処理する。BEGIN と COMMIT の往復を省くためで、書き込む要求だけが `BEGIN READ WRITE` で transaction を開く。互いに依存しない読み取りは pipeline mode でまとめて送る。DB が切った接続は開き直して、読むだけの要求ならやり直す。`mashu desktop-backend` 自体は shell から起動できるので、agent に対する守りは CLI と TUI と同じ強さであり、それより強くも弱くもない。
+The desktop app (`desktop/`) performs all the same human actions as the TUI inside a window and posts OS notifications when pending candidates, Memory change proposals, or close proposals increase. Per-screen decision logic lives in UI-independent functions (`review_actions`, `memory_actions`, `task_actions`, `application`) shared by both TUI and desktop app. Accepting a Task close proposal succeeds only when the displayed proposal and state timestamp still match current state. When applying a Memory change fails due to a stale read, Mashu re-proposes against the current target and conflicts and returns the refreshed proposal. Editing a reason succeeds only when the displayed proposal `version` and target revision still match. The app spawns `mashu desktop-backend` as a child process communicating strictly over stdin and stdout without opening a port, avoiding the localhost write endpoint that `mashu gui` avoids. Admission runs through the same `review_actions.admit` as the TUI, returning the latest candidate without admitting on version mismatch while still committing refreshed conflicts. Requests run over a persistent connection. Concurrent requests from a screen arrive as one `batch`, running across up to 4 connections in parallel when all are read-only. Previously visited screens render immediately from cached results while refreshing in the background. Connections default to `default_transaction_read_only`, executing read-only queries statement by statement without opening explicit transactions to save `BEGIN`/`COMMIT` round-trips, while write requests open `BEGIN READ WRITE`. Independent reads are sent together via pipeline mode. Dropped database connections are reopened automatically, retrying read-only requests. Because `mashu desktop-backend` can itself be launched from a shell, its boundary against agents is identical in strength to the CLI and TUI.
 
-id を取る引数は、表示される短縮 ID（先頭 8 文字）の前方一致で解決する。一覧が短縮 ID しか出さない以上、完全 UUID しか受け付けない引数は、人に画面外の値を打たせることになる。4 文字未満の前置きと、複数行に当たる前置きは、候補を挙げて拒否する。
+Arguments accepting IDs resolve by prefix match against the displayed short ID (first 8 characters). Requiring full UUIDs when lists show short IDs would force users to type values not shown on screen. Prefixes shorter than 4 characters or matching multiple rows are rejected with the matching candidates listed.
 
-`show` は Memory・candidate・`ledger` の行を ID から非対話で読む経路である。dashboard の Memories でも Memory の evidence と revision history を読めるが、candidate と `ledger` の行は対象にしない。`ledger` の参照は記憶が配信の容量を使う理由そのものであり、どちらの経路でも retire の前に確認できる状態を保つ。
+`show` reads a Memory, candidate, or `ledger` row non-interactively by ID. The dashboard's Memories view also shows Memory evidence and revision history, without covering candidates or standalone `ledger` rows. Because `ledger` references explain why a Memory occupies delivery capacity, both paths keep them inspectable before retiring a rule.
 
-## 8. スキーマ（Memory の 13 表）
+## 8. Schema (13 Memory tables)
 
 <details>
-<summary>テーブルの一覧</summary>
+<summary>Table overview</summary>
 
 ```
-project           Project の一覧。User のみ作成・削除。過去の記録が参照する Project は archive する。Task もここに属する
-route             cwd から project への対応表
-ledger            事故報告・指示等の記録。append-only
-trace             書き込まれない既存の行だけを持つ。ledger.from_trace も同じ
-memory            記憶。active / retired と retire の種別・後継・移動先
-memory_project    project の記憶が所属 Project のほかに届く Project
-topic             作業の種類ごとの規則のまとまり。名前・Project・発動条件・action・原典（source）。User が作る。agent は明示指示つきの採用・配信変更に伴ってだけ作る
-memory_revision   本文の改訂履歴。append-only
-nomination        昇格候補。pending / admitted / declined
-memory_change     既存 Memory の retire / replace / restore / redeliver proposal
-temporary_context 期限つき条件
-temporary_context_project  期限つき条件が所属 Project のほかに届く Project
-event_log         全操作の記録。append-only
+project                    List of Projects. Created and removed by user only. Projects referenced by historical records are archived. Tasks belong here too
+route                      Mapping from cwd to project
+ledger                     Incident reports, instructions, and other evidence. Append-only
+trace                      Historical rows only, no new writes. Same for ledger.from_trace
+memory                     Rules. Active/retired plus retirement kind, successor, and relocation target
+memory_project             Additional Projects reached by a project-scoped Memory beyond its owning Project
+topic                      Work-scoped rule groups: name, Project, trigger, action, and source. Created by user, or by agent only during explicitly instructed admission or delivery change
+memory_revision            Wording revision history. Append-only
+nomination                 Admission candidates: pending / admitted / declined
+memory_change              Proposals to retire, replace, restore, or redeliver existing Memory
+temporary_context          Time-bounded conditions
+temporary_context_project  Additional Projects reached by a Temporary Context beyond its owning Project
+event_log                  Log of all operations. Append-only
 ```
 
 </details>
 
-Project State の表と、両者が使う表（`setting`、`schema_migration`、`oauth_code_used`）は docs/project-state.md 13 節に記す。
+Project State tables and shared tables (`setting`, `schema_migration`, `oauth_code_used`) are documented in [Project State Specification](project-state.md), Section 13.
 
-pgvector と埋め込みモデルは使わない。拡張は pg_trgm のみ。
+No `pgvector` or embedding models are used. The only extension is `pg_trgm`.
 
-`memory_nominate` と、採用せずに止まった `memory_admit` が返す nomination は `version` と evidence（根拠の `ledger` の行）のほかに `conflicts`（衝突した retire された Memory の id）を持つ。本文・project・kind・evidence・conflict が変わるたびに version を進め、候補 ID で採用する `memory_admit` は読み取った version を必須で照合する。conflict 配列に外部キーは張らないが、Memory 行は削除されず retire されるだけなので、書いた時点の id は後から必ず解決できる。
+Nominations returned by `memory_nominate` and by a stopped `memory_admit` carry `version`, `evidence` (supporting `ledger` rows), and `conflicts` (IDs of conflicting retired Memory). Every change to wording, project, kind, evidence, or conflicts increments `version`, and `memory_admit` by candidate ID requires matching the read `version`. Although the `conflicts` array has no foreign key constraint, Memory rows are never deleted (only retired), so recorded IDs always resolve later.
 
-`memory_change` は対象 Memory ID と revision、operation、変更内容、根拠、提案者、version、状態、承認根拠、idempotency request ID を保持する。replace 提案は読み取った後継 nomination version を受け取り、後継の本文、Project、kind、evidence、conflicts の snapshot を保持する。提案前または適用前に後継が変わっていれば拒否し、再読と提案更新を要求する。replace 提案が pending の間は、後継の候補に他の事故報告や指示を追加せず、候補単独での採用も認めない。replace の提案を却下または取り下げると、後継の候補も declined になり、待ち行列には戻らない。後継の delivery と project は提案に固定し、既定では旧 Memory から引き継ぐ。変更する場合は `successor_settings`（`delivery`・`project_id`、topic なら `topic`）として提案 version に含め、適用 event にも記録する。旧 Memory の retire と後継の採用は同じ transaction で確定する。replace の retirement_kind は `superseded` しか取り得ないので、省略されればそれを補う。
+`memory_change` stores target Memory ID and revision, operation, change payload, evidence, proposer, `version`, status, approval provenance, and idempotency request ID. A `replace` proposal takes the read successor nomination `version` and snapshots the successor's wording, Project, kind, evidence, and conflicts. If the successor changed before proposal or before apply, Mashu rejects and requires re-reading and updating the proposal. While a `replace` proposal is pending, no further incidents or instructions merge into the successor candidate, and admitting that candidate standalone is blocked. Declining or withdrawing a `replace` proposal also declines its successor candidate so it does not return to the queue. Successor delivery and project are pinned on the proposal, defaulting to the old Memory's values. Changes go into `successor_settings` (`delivery`, `project_id`, and `topic` when applicable) inside the proposal version and are logged on the apply event. Retiring the old Memory and admitting the successor commit in the same transaction. Because `replace` can only use `retirement_kind = 'superseded'`, omitting it fills in `superseded`.
 
-提案の形の誤りは、DB を読む前にまとめて調べ、一度の拒否で全部を返す（MCP では `problems` の一覧）。operation ごとに要るフィールドの欠落、その operation に当てはまらないフィールド、evidence の各項目の不備がこれに当たる。一度に一つずつ返すと、agent は規則を一つ知るたびに呼び直すことになる。evidence の各項目は、kind が `ledger` か `trace` なら `id`、`artifact` なら `ref` で出所を指し、`observation` に何が分かったかを書く。出所を指さない observation だけの項目は受け付けない。会話の中のユーザーの発言は `ledger` の行を持たないので、`artifact` として `ref` に会話を指す参照を書き、`observation` に発言を引用する。
+Structural errors on proposals are validated together before reading the database and returned all at once (as a `problems` list in MCP), including missing required fields for the operation, fields disallowed for that operation, and malformed evidence items. Returning one error at a time would force agents to retry once per rule discovered. Each evidence item must point to its source (`id` for `ledger` or `trace`, `ref` for `artifact`) and describe what was learned in `observation`. Observation-only items without a source are rejected. Because user statements in conversation have no `ledger` row, pass `kind = 'artifact'` with a conversation reference in `ref` and quote the statement in `observation`.
 
-redeliver 提案は、active な Memory の配信条件だけを `successor_settings` として持ち、本文と ID は変えない。理由は根拠となる observation に記載するため、retire の理由のフィールドは使わない。まだ無い topic を指定するときは、名前と発動条件（`topic_trigger`）と Project を提案に保存し、適用する transaction の中で topic を作る。適用時に同じ名前の topic が別の発動条件か Project で作られていれば拒否し、再読と提案更新を要求する。agent はこの経路で配信の振り分けを提案し、User は review で 1 件ずつ `y` を押すか、明示指示で適用させる。`event_log` には retire の種別・理由・移動先・actor と別の承認出所を判断時点の記録として保存する。承認出所は認証情報ではない。
+A `redeliver` proposal carries only the new delivery settings in `successor_settings` for an active Memory, leaving wording and ID unchanged. Rationale goes in the evidence `observation` rather than the retirement reason field. When targeting a topic that does not exist yet, its name, `topic_trigger`, and Project are stored on the proposal and the topic is created inside the apply transaction. If a topic with the same name was created in the meantime with a different trigger or Project, applying fails and requires re-reading and updating the proposal. Agents propose delivery changes through this path, and users either press `y` one by one in review or instruct immediate application. `event_log` records retirement kind, reason, relocation target, actor, and separate approval provenance at decision time. Approval provenance is not an authentication credential.
 
-User が配信条件の変更だけを明示に指示したときは、`memory_redeliver` が一回の呼び出しで済ませる。対象の現在の revision を読み、指示の引用と会話参照を artifact の evidence にした redeliver 案を作り、同じ transaction で適用する。残る proposal・承認出所・event は案の作成と適用を別々に呼んだ場合と同じである。Project を省くと、always と project は Memory の Project を引き継ぎ、既にある topic はその topic の Project を取り、新しい topic は全セッションに見出しを載せる。request ID の再送は初回の結果を返し、同じ request ID を別の変更や `memory_change_apply` に使うことはできない。
+When the user explicitly instructs a delivery change only, `memory_redeliver` handles it in one call: reading the target's current revision, creating a `redeliver` proposal with the instruction quote and conversation reference as artifact evidence, and applying it in one transaction. The resulting proposal, approval provenance, and event match calling propose and apply separately. Omitting Project keeps the Memory's Project for `always` and `project`, uses the existing topic's Project for an existing topic, and lists globally for a new topic. Replaying a request ID returns the initial result, and the same request ID cannot be reused for a different change or passed to `memory_change_apply`.
 
-User が retire / replace / restore を明示に指示したときも、`memory_change_instructed` が一回の呼び出しで済ませる。二回の呼び出しに分けると、agent が対象の revision と更新時刻を写し、指示を evidence の形に組み直すことになり、その形の誤りで提案が拒否されやすいからである。サーバーが対象の現在の revision と更新時刻を読み、replace なら後継の本文（120 字まで）と `why` から候補を作り、指示の引用と会話参照を artifact の evidence にした案を作って同じ transaction で適用する。残る候補・proposal・承認出所・event は、候補の作成、案の作成、適用を別々に呼んだ場合と同じである。replace の後継は似た pending 候補に合流させない。合流すると User が指示していない本文を採用することになるからである。retire は種別を取らず `withdrawn` を記録する。移動先の Temporary Context を指す relocated は案の経路に残す。後継や復帰する本文が、withdrawn / legacy として retire された Memory と衝突し、その conflict に触れた指示が無ければ、何も書かずに conflict を返す。withdrawn / legacy として retire された Memory の復帰には、その retire に触れた `reversal_instruction` も要る。会話参照に含まれるホームディレクトリは `~` に書き換えてから検査する。それ以外の禁止パターンはフィールドの名前を示して拒否する。agent 自身の変更案は `memory_change_propose` で pending に置く。
+When the user explicitly instructs `retire`, `replace`, or `restore`, `memory_change_instructed` likewise completes it in one call. Splitting into two calls would make the agent copy target revision and timestamps and assemble evidence objects by hand, inviting shape errors. The server reads the current target revision and timestamp, creates the successor candidate from wording (up to 120 characters) and `why` for `replace`, builds the proposal with the instruction quote and conversation reference as artifact evidence, and applies it in one transaction. The resulting candidate, proposal, approval provenance, and event match separate calls. A `replace` successor never merges into a similar pending candidate because merging would adopt text the user did not instruct. `retire` takes no kind and records `withdrawn`. `relocated` (pointing to a destination Temporary Context) remains on the proposal path. If successor or restored wording conflicts with `withdrawn` or `legacy` retired Memory and the instruction does not address those conflicts, Mashu returns the conflicts without writing. Restoring a `withdrawn` or `legacy` Memory also requires `reversal_instruction` addressing that retirement. Home directory prefixes in conversation references are rewritten to `~` before banned-pattern checks, while other banned patterns reject naming the offending field. Agent-initiated change proposals still go through `memory_change_propose`.
 
-書き込みは直列化する。複数の MCP プロセスと CLI が同じ知識状態に同時に書くので、容量の判定と候補の生成は advisory lock を取ってから行う。取らなければ、容量の残りが 1 件分しかないときに、二つの書き込みが同時にそれを使えてしまう。
+Writes are serialized. Because multiple MCP processes and CLI invocations write to the same knowledge state concurrently, capacity checks and candidate creation acquire an advisory lock first. Without it, two concurrent writes could both claim the last remaining slot of capacity.
 
-advisory lock は照合から候補作成までの間に他のプロセスが書き込むことを防止する。日をまたいで報告される同一内容の事故については、4.1 節のとおり pending の候補と照合し、既存候補に evidence を追加する。
+The advisory lock prevents concurrent writes between matching and candidate creation. Duplicate incidents reported across different days are handled by matching against pending candidates and appending evidence (Section 4.1).
 
-候補の確定には別の lock を使用する。照合から書き込みまでの間に既存の候補が確定された場合、報告の消失を防ぐため、新規の候補として処理する。重複した候補は User が却下できる。
+Finalizing a candidate uses a separate lock. If an existing candidate was finalized between matching and writing, Mashu treats the incoming report as a new candidate rather than losing the report. The user can decline any duplicate candidate.
 
-## 9. 持たないもの
+## 9. What Mashu does not have
 
-| 持たないもの | 理由 |
+| Omitted feature | Reason |
 |---|---|
-| セッション終了時の抽出 / 常駐 worker / sweeper | 推測による登録は実証の基準（2 節）に合わない |
-| pgvector / 埋め込み | agent 用の検索が無い。照合は pg_trgm で足りる |
-| agent 用の検索 | 全量 push と topic の二段構造（5 節）が代わる |
-| 未審査の知識の配信 | 確定していない知識は配信しない。信頼境界を単純に保つ |
-| まとめて行う Review | 候補を限定し、個別に採否を判断する |
-| 点検期日 / 期限切れの項目の一覧 / 類似対の検出 | 容量内に収まった Active な Memory 全体は人が目視できる（4.3 節） |
-| 汎用の Entity / Version / Proposal の表 | memory + revision + nomination + memory_change で足りる |
-| 作業状態 | Project State が別の種類のデータとして持つ（`docs/project-state.md`） |
-| 知識の type 体系 | 実証で入るものに分類は要らない。必要になったら足す |
+| End-of-session extraction, background workers, or sweepers | Speculative recording conflicts with the evidence requirement (Section 2) |
+| `pgvector` / embeddings | No agent-facing search. `pg_trgm` suffices for matching |
+| Agent-facing Memory search | Replaced by full startup push plus two-stage topics (Section 5) |
+| Delivering unreviewed knowledge | Unconfirmed knowledge is never delivered, keeping the trust boundary simple |
+| Batch review | Candidates are kept few and judged individually |
+| Review due dates, stale lists, or duplicate-pair scanners | All active Memory within budget fits human visual inspection (Section 4.3) |
+| Generic Entity / Version / Proposal tables | `memory`, `memory_revision`, `nomination`, and `memory_change` suffice |
+| Work state inside Memory | Handled separately as Project State ([Project State Specification](project-state.md)) |
+| Knowledge type taxonomy | Evidence-gated rules need no upfront taxonomy. Add only if needed |
 
-## 10. 配信の評価と再発時の確認
+## 10. Evaluating delivery and checking recurrences
 
-以下の条件を満たすことを目標とする。
+Three signs indicate that delivery is working well.
 
-- Review に使う時間が週数分以下に収まる
-- Memory の採用後、同一の事故が `ledger` に記録されない
-- bootstrap の内容を User が全行把握できている（容量が機能している）
+- Review takes only a few minutes per week
+- After a rule is admitted to Memory, the same incident stops appearing in `ledger`
+- The user knows every line in bootstrap (capacity caps are working)
 
-採用済みの規則に関する事故が再発した場合、以下の手順で原因を確認する。
+When an incident recurs despite an admitted rule, diagnose it as follows.
 
-`pain_report` で `violated_memory_id` が指定された場合、または active な Memory との類似度が閾値以上の場合、候補を作成せず、`event_log` に `delivery_failure_suspected` を記録する（3 節）。`mashu status` では直近 30 日の件数を配信経路別に表示する。
+When `pain_report` names `violated_memory_id` or matches an active Memory at or above the similarity threshold, Mashu creates no candidate and logs `delivery_failure_suspected` in `event_log` (Section 3). `mashu status` displays the last 30 days' counts broken down by delivery route.
 
-セッション開始時に配信された規則については、agent がどの作業に適用する規則か判断できる文面になっているか確認する。長いセッションの途中で遵守されなかった場合には、該当する操作の直前に配信できるよう、action を指定した topic への移動を検討する。
+For rules delivered at session start, check whether the wording makes it clear to an agent which task the rule applies to. If a rule was forgotten midway through a long session, consider moving it to a topic bound to an action so it appears right before the relevant operation.
 
-topic については、事故を報告した MCP セッションが本文を取得したかどうかを event に記録する。
+For a topic, the event records whether the reporting MCP session fetched the rules. Use that status to decide what to check.
 
-| 本文の取得状況 | 確認事項 |
+| Topic fetch status | What to check |
 |---|---|
-| 未取得 | 発動条件から対象の作業を特定できるか |
-| 取得済み | 規則の文面が適切か、操作の直前にも配信する必要があるか |
-| action を指定した topic で取得を確認できない場合（`guard`） | 該当する tool call が action に対応付けられているか |
+| Not read | Whether the trigger line clearly identifies the relevant work |
+| Read | Whether the wording is clear, or whether it also needs delivery right before the operation |
+| Action-bound topic with no confirmed fetch (`guard`) | Whether the relevant tool call is mapped to the action |
 
-CLI からの報告はセッションを特定できないため「不明」に集計する。ただし、action を指定した topic で取得を確認できない場合は `guard` に含める。
+Reports from the CLI cannot identify a session and are counted as unknown, except when an action-bound topic has no confirmed delivery, which counts under `guard`.
 
-初回の事故による損害が頻発する場合には、2 節の実証の基準を緩和するか検討する。
+If first-time incidents cause frequent damage, consider relaxing the evidence threshold in Section 2.

@@ -1,62 +1,64 @@
-# 開発と内部構成
+# Development and internals
 
-[README](../README.md) | [接続と設定](setup.md) | [使い方](usage.md) | [リファレンス](reference.md)
+English | [日本語](development.ja.md)
 
-## 目次
+[README](../README.md) | [Setup](setup.md) | [Usage](usage.md) | [Reference](reference.md)
 
-- [デスクトップアプリの仕組み](#デスクトップアプリの仕組み)
-- [手元でビルドする](#手元でビルドする)
-- [テスト](#テスト)
-- [リリース](#リリース)
-- [仕様を変更するとき](#仕様を変更するとき)
-- [主な配置](#主な配置)
+## Contents
 
-## デスクトップアプリの仕組み
+- [How the desktop app works](#how-the-desktop-app-works)
+- [Building locally](#building-locally)
+- [Tests](#tests)
+- [Releases](#releases)
+- [Changing specifications](#changing-specifications)
+- [Repository layout](#repository-layout)
 
-`desktop/` は Tauri 2 で作成したアプリである。アプリは `mashu desktop-backend` を子プロセスとして起動し、標準入出力に JSON を一行ずつ流して要求と応答をやりとりする。DB への接続は 1 本を開いたまま使い回すため、Neon のように遠い DB でも要求ごとの接続の手間がかからない。`mashu serve` も同様に接続を使い回す。書き込みは TUI と同じ関数（`review_actions`、`memory_actions`、`task_actions`、`application`）を通るため、version の照合や容量の上限は TUI と同様に機能する。
+## How the desktop app works
 
-アプリおよびスクリプトによる更新手順は [更新](usage.md#更新) に記載する。
+`desktop/` is a Tauri 2 application. It launches `mashu desktop-backend` as a child process and exchanges requests and responses as line-delimited JSON over stdin and stdout. One database connection stays open and is reused across requests so remote databases like Neon do not incur per-request connection overhead. `mashu serve` reuses its connection in the same way. Writes go through the same functions as the TUI (`review_actions`, `memory_actions`, `task_actions`, `application`), so version checks and capacity limits behave identically to the TUI.
+
+For update steps via the app and scripts, see [Updating](usage.md#updating).
 
 <details>
-<summary>起動する mashu の検索順と初回・異常時の画面</summary>
+<summary>Search order for the mashu executable and first-run or error screens</summary>
 
-起動する `mashu` は以下の順に検索する。
+The app checks these locations in order for the `mashu` executable.
 
-1. 環境変数 `MASHU_EXE`
-2. `cargo run` で起動した開発ビルドは、ビルドした checkout の `.venv` にある `mashu`
-3. 設定の「バージョン」で指定した checkout の `.venv` にある `mashu`
-4. 手元でリリースビルドしたときは、そのアプリがある checkout の `mashu`
-5. PATH と `~/.local/bin` にある `mashu`。checkout の `.venv` への symlink なら、その checkout を更新の対象にする
+1. The `MASHU_EXE` environment variable
+2. For development builds started with `cargo run`, `mashu` inside `.venv` of the checkout it was built from
+3. `mashu` inside `.venv` of the checkout configured under Settings > Updates > Version
+4. For local release builds, `mashu` inside the checkout containing that app binary
+5. `mashu` on `PATH` or in `~/.local/bin`. If it is a symlink into a checkout's `.venv`, that checkout becomes the update target
 
-いずれも該当しなければ、[デスクトップアプリから導入](../README.md#デスクトップアプリから導入)で記載した最初の画面を表示する。checkout はあるのに DB が無いときは「データベースを作成」を、PostgreSQL に接続できないときは「再試行」を表示する。アプリに checkout が登録されていないときは backend が報告する checkout を使用し、それも分からなければ同じ画面で checkout を指定できる。接続先が既定以外の DB なら、作成せずに案内のみを表示する。
+If none are found, the app displays the setup screen described in [Installing with the desktop app](../README.md#installing-with-the-desktop-app). If the checkout exists but the database does not, it shows Create the database. If PostgreSQL cannot be reached, it shows Try again. When no checkout is saved in settings, the app uses the checkout reported by the backend, or lets you specify one on the same screen if unknown. When configured for a database other than the default, the app shows instructions instead of creating it.
 
 </details>
 
 <details>
-<summary>通知ポーリングとログイン時起動の内部仕様</summary>
+<summary>Notification polling and start-at-login internals</summary>
 
-**通知ポーリングと文言辞書**
+**Notification polling and string dictionary**
 
-毎時 0 分と、更新ボタンを押したときに DB を読み、review を待つ candidate、proposal、close の提案が増えると OS の通知を出す。Neon のような DB は 5 分問い合わせがないと計算資源を止めるため、それより短い間隔で読み続けて止まらなくなることを避けている。時刻を区切りに揃えるのは、同じ DB を利用する複数のマシンが別々の時刻に起こさないためである。トレイのアイコンのツールチップに、それぞれの件数を表示する。画面の文言は `desktop/ui/i18n.js` の辞書にまとめてあり、キーは DB と CLI で使用する名前（`admit`、`dormant` など）である。
+At the top of every hour and whenever Check now is pressed, the app queries the database and posts an OS notification if the count of pending candidates, proposals, or close proposals increased. Services like Neon suspend compute after 5 minutes of inactivity, so polling more frequently would prevent suspension. Aligning checks to the hour avoids multiple machines sharing a database waking it at different times. The tray icon tooltip displays each pending count. UI strings live in `desktop/ui/i18n.js`, keyed by the database and CLI names (`admit`, `dormant`, and so on).
 
-**ログイン時の起動**
+**Start at login**
 
-ログイン時の起動は、macOS では `~/Library/LaunchAgents/dev.mashu.desktop.plist` の LaunchAgent（ログイン時に macOS がプログラムを起動するための設定ファイル）、Windows ではレジストリの `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` に登録する。登録は有効にした時点の実行ファイルのパスを指すため、有効なままアプリを別の場所へ移すと、ログイン時には古い場所のアプリが起動しようとする。そこでアプリは起動のたびに、有効なら現在の実行ファイルで登録し直す。ただし checkout の中でビルドしたアプリから起動したときは、試しに動かしただけで登録を奪わないよう、登録し直さない。
+Start at login registers a LaunchAgent at `~/Library/LaunchAgents/dev.mashu.desktop.plist` on macOS (the configuration file macOS reads to launch programs at login) and an entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` in the Windows registry. Because the entry records the executable path at the time it was enabled, moving the app while enabled would make login try to launch the old location. On every startup, if enabled, the app re-registers its current executable path. Builds launched from inside a checkout skip re-registration so test runs do not overwrite an installed app's login entry.
 
 </details>
 
-## 手元でビルドする
+## Building locally
 
-Rust と、Windows では WebView2 が必要である。
+Requires Rust, plus WebView2 on Windows.
 
 ~~~bash
 cd desktop/src-tauri
 cargo run
 ~~~
 
-Mac の配布物には、`.app` 全体に ad-hoc 署名を掛けている。掛けていないと、ダウンロードしたものが「壊れている」と表示されて開けない。
+Mac release artifacts apply an ad-hoc signature to the entire `.app` bundle. Without it, downloaded bundles report as damaged and fail to open.
 
-## テスト
+## Tests
 
 ~~~bash
 uv run pytest -q
@@ -64,57 +66,57 @@ uv run ruff check
 uv run ruff format
 ~~~
 
-テストは実際の PostgreSQL に対して実行し、テスト用の DB を実行ごとに作成する。DB の名前の既定は `mashu_test` で、`MASHU_TEST_DB` で変更可能である。テストは一つの DB を共有し、各テストの前に DELETE で空にする。TRUNCATE はテーブルのファイルを作り直し、そのたびに PostgreSQL の checkpoint で fsync が増えるため使用しない。追記のみの表の trigger を `session_replication_role = replica` で外すため、テストを実行する role には superuser の権限が必要である。
+Tests run against a real PostgreSQL instance and create a fresh test database per run. The default test database name is `mashu_test`, overridable via `MASHU_TEST_DB`. Tests share one database and clear tables with `DELETE` before each test. `TRUNCATE` is avoided because it recreates table files and increases `fsync` volume on PostgreSQL checkpoints. Because clearing append-only tables temporarily disables triggers with `session_replication_role = replica`, the PostgreSQL role running tests must have superuser privileges.
 
-main への push と pull request では、GitHub Actions の CI（`.github/workflows/ci.yml`）が ruff の検査とテストを実行する。テストは Ubuntu の Python 3.11 と 3.13、Windows の Python 3.13 で、それぞれ PostgreSQL 17 に対して実行される。
+On pushes to `main` and pull requests, GitHub Actions CI (`.github/workflows/ci.yml`) runs `ruff` checks and tests on Ubuntu (Python 3.11 and 3.13) and Windows (Python 3.13), each against PostgreSQL 17.
 
-テストを追加するときは、以下を優先する。
+Use these guidelines when adding tests.
 
-- 新しいテストを書く前に、既存のテストを拡張する
-- 状態は conftest の共有 fixture で作成する
-- 不変条件は、MCP、service、DB のうち一か所でのみ確認する
-- 画面や CLI の文言ではなく、DB の状態を確認する
+- Extend existing tests before writing new ones
+- Build state through shared fixtures in `conftest`
+- Verify each invariant at one layer only (MCP, service, or database)
+- Assert database state rather than UI or CLI wording
 
-実際の呼び出し元（MCP の tool、CLI、TUI、git hook）が作成しない入力や状態のテストは追加しない。TUI の見た目（列幅、カーソル位置、端末の高さ、ANSI の有無）やキーの移動のみを確認するテストも追加しない。DB を作成するのは、conftest が実行の始めに用意する DB と、2 つの store を要する `admin merge-from` のテストの DB のみにする。1 回の作成で PostgreSQL の fsync が数百回発生するため、古いスキーマの DB の再現のように、テストのために DB を作成するテストは追加しない。
+Do not add tests for inputs or states that real callers (MCP tools, CLI, TUI, git hooks) never construct. Do not add tests that only verify TUI layout (column widths, cursor position, terminal height, ANSI codes) or key navigation. Only `conftest` at session start and the `admin merge-from` test (which needs two stores) may create databases. Because creating a database triggers hundreds of PostgreSQL `fsync` calls, do not add tests that create extra databases, such as simulating older schemas.
 
-## リリース
+## Releases
 
-バージョン番号は `src/mashu/__init__.py` の `__version__` のみに記載し、`pyproject.toml` はそこから読む。バージョンは SemVer で記載する。`3.0.1` のように数字のみなら正式なリリースで、`3.1.0-beta.2` のように `-alpha.N`、`-beta.N`、`-rc.N` が付けばプレリリースである。SemVer のうちこの 3 つの書き方のみを使用するのは、Python も同じ文字列をバージョンとして解釈できる（`3.1.0-beta.2` は `3.1.0b2` と解釈する）ためである。
+The version number lives only in `__version__` inside `src/mashu/__init__.py`, and `pyproject.toml` reads it from there. Versions use SemVer. Numeric versions like `3.0.1` are stable releases, while suffixes `-alpha.N`, `-beta.N`, and `-rc.N` (such as `3.1.0-beta.2`) mark prereleases. Only these three prerelease labels are used because Python parses them cleanly (`3.1.0-beta.2` maps to `3.1.0b2`).
 
-リリースは、main の checkout で `tools/release.sh <version>` を実行して作成する。スクリプトはバージョンを書き換えて main へ commit と push をし、main の CI が通るのを待ってから `v<version>` のタグを push する。タグの CI は、タグのバージョンが `__version__` と一致すること、そのコミットが main にあって CI を通っていることを確認してから、GitHub Release を下書きで作成する。続いて Mac と Windows のアプリをビルドし、更新用の配布物、その署名、両方を載せた `latest.json` を下書きに加える。最後に、`tools/update.sh` と `tools/update.ps1` が照合に使用する `SHA256SUMS` を加えてから公開する。
+Create a release from a `main` checkout with `tools/release.sh <version>`. The script updates the version, commits and pushes to `main`, waits for CI on `main` to pass, and pushes the `v<version>` tag. Tag CI verifies that the tag matches `__version__` and that the commit is on `main` with passing CI, then creates a draft GitHub Release. It builds the Mac and Windows apps, attaches the update artifacts, their signatures, and `latest.json` covering both platforms, adds `SHA256SUMS` (verified by `tools/update.sh` and `tools/update.ps1`), and publishes the release.
 
 <details>
-<summary>プレリリースの扱いと fork での署名設定</summary>
+<summary>Prerelease handling and signing setup on forks</summary>
 
-バージョンに `-` を含むタグは、プレリリースとして公開し、Latest にしない。アプリの updater は Latest のリリースの `latest.json` を読むため、プレリリースを公開しても、利用者が更新で受け取るものは変わらない（[更新](usage.md#更新)を参照）。正式なリリースを公開すると、`-` より前のバージョンがそれと同じか古いプレリリースは、`--pre` でも選ばれなくなる。そのため CI は、v で始まるそれらのプレリリースをタグごと削除する。たとえば `v4.2.0` を公開すると `v4.2.0-beta.1` は削除され、`v4.2.1-beta.1` は残る。
+Tags whose version contains `-` are published as prereleases and are not marked Latest. Because the app updater reads `latest.json` from the Latest release, publishing a prerelease does not change what users receive from in-app updates (see [Updating](usage.md#updating)). Once a stable release is published, prereleases whose base version before `-` is less than or equal to that stable version are no longer selected even by `--pre`. CI therefore deletes those `v`-prefixed prereleases along with their tags. For example, publishing `v4.2.0` deletes `v4.2.0-beta.1` while keeping `v4.2.1-beta.1`.
 
-タグの CI は、`tauri.conf.json` の updater の endpoint を、ビルドしたリポジトリの `latest.json` に書き換える。fork でリリースするときは、自分の鍵の公開鍵を `tauri.conf.json` の `pubkey` に置き、下の secret も自分の秘密鍵にする。アプリの updater は、`tauri.conf.json` の公開鍵で配布物の署名を確認する。秘密鍵はリポジトリの secret `TAURI_SIGNING_PRIVATE_KEY` に置き、パスフレーズを付けたときは `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` にも置く。無いとアプリのビルドが失敗する。
+Tag CI rewrites the updater endpoint in `tauri.conf.json` to point at `latest.json` in the repository being built. To release from a fork, put your signing public key in `pubkey` inside `tauri.conf.json` and store your matching private key in repository secret `TAURI_SIGNING_PRIVATE_KEY` (plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if passphrase-protected). The updater checks artifact signatures against the public key in `tauri.conf.json`, and app builds fail if the signing secret is missing.
 
 </details>
 
-## 仕様を変更するとき
+## Changing specifications
 
-コードと、対応する仕様書（`docs/`）を同じコミットで修正する。仕様書には現在の仕様とその理由のみを記載し、撤回した設計と経緯を残さない。
+Update code and the corresponding specification files under `docs/` in the same commit. Specifications record only the current specification and its rationale, without keeping withdrawn designs or historical digressions.
 
-## 主な配置
+## Repository layout
 
 ~~~text
-docs/setup.md                Agent ごとの接続、hook、リモート接続
-docs/usage.md                日常操作、更新、配信、Project、Topic、Task
-docs/reference.md            MCP tool、agent の運用規律、CLI コマンド、環境変数
-docs/development.md          デスクトップアプリの内部動作、ビルド、テスト、リリース
-docs/memory.md               Memory の仕様書
-docs/project-state.md        Project State の仕様書
-migrations/                  連番の SQL。mashu admin migrate が順に実行する
-src/mashu/                   実装（remote.py が serve --http の認証）
-Dockerfile                   serve --http を動かすコンテナ
-desktop/                     Tauri のデスクトップアプリ（src-tauri/ が Rust、ui/ が画面）
-uramashu/                    Uramashu（別配布の uramashu.pyz）
-tests/                       実際の PostgreSQL に対するテスト
+docs/setup.md                Per-agent connection, hooks, and remote access
+docs/usage.md                Daily operations, updates, delivery, Projects, Topics, and Tasks
+docs/reference.md            MCP tools, agent rules, CLI commands, and environment variables
+docs/development.md          Desktop app internals, local builds, tests, and releases
+docs/memory.md               Memory specification
+docs/project-state.md        Project State specification
+migrations/                  Numbered SQL migrations run in order by mashu admin migrate
+src/mashu/                   Implementation (remote.py handles serve --http authentication)
+Dockerfile                   Container running serve --http
+desktop/                     Tauri desktop app (src-tauri/ is Rust, ui/ is frontend)
+uramashu/                    Uramashu (separately distributed uramashu.pyz)
+tests/                       Tests running against real PostgreSQL
 tools/sessionstart_guard.py  SessionStart hook
-tools/pretooluse_guard.py    action 付き topic を示す PreToolUse hook
-tools/release.sh             バージョンを更新してタグと GitHub Release を作成
-tools/update.sh, update.ps1  checkout とアプリをリリースへ更新。--pre でプレリリースを導入
-hooks/                       pre-commit と commit-msg
-.github/workflows/ci.yml     GitHub Actions の CI
+tools/pretooluse_guard.py    PreToolUse hook showing rules for topics bound to actions
+tools/release.sh             Version bump, tagging, and GitHub Release creation
+tools/update.sh, update.ps1  Update checkout and app to a release (--pre for prereleases)
+hooks/                       pre-commit and commit-msg hooks
+.github/workflows/ci.yml     GitHub Actions CI
 ~~~
